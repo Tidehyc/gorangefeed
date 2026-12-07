@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sort"
+	"sync"
 	"time"
 
 	domainfeed "github.com/Tidehyc/gorangefeed/internal/domain/feed"
@@ -25,6 +26,11 @@ const (
 	recommendLookaheadMultiplier = 3
 	// recommendAuthorInterval is the minimum distance between two videos of the same author.
 	recommendAuthorInterval = 3
+	// hotResultCacheTTL bounds how long a hot-feed page (ranked IDs + snapshot total) is served
+	// from process memory. The snapshot itself is minute-aligned, so a few seconds of staleness
+	// is invisible to readers, while the cache collapses the per-request Redis round trips
+	// (Exists + ZREVRANGE + ZCARD) that otherwise queue up on Redis's single thread.
+	hotResultCacheTTL = 3 * time.Second
 )
 
 // Service defines application use cases for feed querying and telemetry.
@@ -72,6 +78,16 @@ type service struct {
 	tagTimeline     domainfeed.TagTimelineRepository
 	favoriteChecker domainfeed.FavoriteChecker
 	sfGroup         singleflight.Group
+	hotCacheMu      sync.Mutex
+	hotCache        map[string]hotCacheEntry
+}
+
+// hotCacheEntry is one cached hot-feed page skeleton: ranked video IDs plus the snapshot
+// total used for has_more. Hydration stays per-request so viewer-specific state is never cached.
+type hotCacheEntry struct {
+	ids       []int64
+	total     int64
+	expiresAt time.Time
 }
 
 // Option modifies service configuration.
@@ -123,7 +139,6 @@ func WithFavoriteChecker(checker domainfeed.FavoriteChecker) Option {
 	}
 }
 
-
 // NewService creates a new Feed Service instance.
 func NewService(
 	timelineRepo domainfeed.TimelineRepository,
@@ -141,6 +156,7 @@ func NewService(
 		statCache:    statCache,
 		exposureRepo: exposureRepo,
 		dbRepo:       dbRepo,
+		hotCache:     make(map[string]hotCacheEntry),
 	}
 	for _, opt := range opts {
 		opt(s)
@@ -841,26 +857,22 @@ func (s *service) GetHotFeed(ctx context.Context, viewerID int64, cursor string,
 		limit = domainfeed.MaxLimit
 	}
 
-	// First page initialization: align as_of to current minute, trigger window aggregation
+	// First page initialization: align as_of to current minute. Window aggregation is triggered
+	// lazily by ListBySnapshot -> MergeWindow, so no separate merge round trip is needed here.
 	if asOf == 0 {
-		asOfTime := time.Now().Truncate(time.Minute)
-		asOf = asOfTime.Unix()
+		asOf = time.Now().Truncate(time.Minute).Unix()
 		offset = 0
-
-		if s.hotStore != nil {
-			if _, err := s.hotStore.MergeWindow(ctx, asOfTime, 60); err != nil {
-				slog.Warn("failed to merge hot window, continuing with best effort", "error", err)
-			}
-		}
 	}
 
 	asOfTime := time.Unix(asOf, 0)
 	var videoIDs []int64
+	var snapshotTotal int64
 
 	if s.hotStore != nil {
-		ids, err := s.hotStore.ListBySnapshot(ctx, asOfTime, offset, limit)
+		ids, total, err := s.hotPageIDs(ctx, asOf, asOfTime, offset, limit)
 		if err == nil {
 			videoIDs = ids
+			snapshotTotal = total
 		} else {
 			slog.Warn("failed to list hot snapshot, fallback to db", "error", err)
 		}
@@ -886,11 +898,8 @@ func (s *service) GetHotFeed(ctx context.Context, viewerID int64, cursor string,
 
 	// Determine pagination has_more
 	hasMore := len(videoIDs) >= limit
-	if s.hotStore != nil {
-		total, err := s.hotStore.GetSnapshotTotal(ctx, asOfTime)
-		if err == nil && total > 0 {
-			hasMore = int64(offset+len(videoIDs)) < total
-		}
+	if snapshotTotal > 0 {
+		hasMore = int64(offset+len(videoIDs)) < snapshotTotal
 	}
 
 	var nextCursor string
@@ -908,6 +917,57 @@ func (s *service) GetHotFeed(ctx context.Context, viewerID int64, cursor string,
 		NextCursor: nextCursor,
 		HasMore:    hasMore,
 	}, nil
+}
+
+// hotPageIDs returns the ranked IDs and snapshot total for one hot-feed page, served from a
+// short-TTL in-process cache when fresh. On a miss, singleflight collapses concurrent loaders
+// into one ListBySnapshot + GetSnapshotTotal pair, so a hot page expiring under load costs one
+// Redis round-trip set instead of one per request. Empty pages are not cached: a cold-start
+// miss must not mask the DB fallback or delay recovery once scores arrive.
+func (s *service) hotPageIDs(ctx context.Context, asOf int64, asOfTime time.Time, offset int, limit int) ([]int64, int64, error) {
+	key := fmt.Sprintf("hot:%d:%d:%d", asOf, offset, limit)
+
+	s.hotCacheMu.Lock()
+	if entry, ok := s.hotCache[key]; ok && time.Now().Before(entry.expiresAt) {
+		s.hotCacheMu.Unlock()
+		return entry.ids, entry.total, nil
+	}
+	s.hotCacheMu.Unlock()
+
+	val, err, _ := s.sfGroup.Do(key, func() (interface{}, error) {
+		ids, err := s.hotStore.ListBySnapshot(ctx, asOfTime, offset, limit)
+		if err != nil {
+			return nil, err
+		}
+		total, err := s.hotStore.GetSnapshotTotal(ctx, asOfTime)
+		if err != nil {
+			// Total only refines has_more; a failure degrades to the page-size heuristic.
+			slog.Warn("failed to get hot snapshot total, continuing with page-size has_more", "error", err)
+			total = 0
+		}
+		entry := hotCacheEntry{ids: ids, total: total, expiresAt: time.Now().Add(hotResultCacheTTL)}
+		if len(ids) > 0 {
+			s.hotCacheMu.Lock()
+			if s.hotCache == nil {
+				s.hotCache = make(map[string]hotCacheEntry)
+			}
+			// Opportunistic sweep: keys are minute-aligned, so expired entries never hit again.
+			now := time.Now()
+			for k, e := range s.hotCache {
+				if now.After(e.expiresAt) {
+					delete(s.hotCache, k)
+				}
+			}
+			s.hotCache[key] = entry
+			s.hotCacheMu.Unlock()
+		}
+		return entry, nil
+	})
+	if err != nil {
+		return nil, 0, err
+	}
+	entry := val.(hotCacheEntry)
+	return entry.ids, entry.total, nil
 }
 
 func (s *service) ListRecommendFeed(ctx context.Context, viewerID int64, cursor string, limit int) (*domainfeed.RecommendFeedPage, error) {
@@ -1104,4 +1164,3 @@ func (s *service) GetRecommendFeed(ctx context.Context, viewerID int64, cursor s
 		HasMore:    hasMore,
 	}, nil
 }
-

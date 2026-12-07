@@ -12,6 +12,8 @@ import (
 type mockHotStoreForService struct {
 	snapshotIDs   []int64
 	mergedWindows []time.Time
+	listCalls     int
+	totalCalls    int
 }
 
 func (m *mockHotStoreForService) IncrScore(ctx context.Context, videoID int64, delta float64, occurredAt time.Time) error {
@@ -30,6 +32,7 @@ func (m *mockHotStoreForService) MergeWindow(ctx context.Context, asOf time.Time
 }
 
 func (m *mockHotStoreForService) ListBySnapshot(ctx context.Context, asOf time.Time, offset int, limit int) ([]int64, error) {
+	m.listCalls++
 	if offset >= len(m.snapshotIDs) {
 		return []int64{}, nil
 	}
@@ -41,6 +44,7 @@ func (m *mockHotStoreForService) ListBySnapshot(ctx context.Context, asOf time.T
 }
 
 func (m *mockHotStoreForService) GetSnapshotTotal(ctx context.Context, asOf time.Time) (int64, error) {
+	m.totalCalls++
 	return int64(len(m.snapshotIDs)), nil
 }
 
