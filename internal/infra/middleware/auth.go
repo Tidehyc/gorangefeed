@@ -168,14 +168,8 @@ func RequireRole(resolver RoleResolver, required domainaccount.Role) gin.Handler
 		}
 
 		user, err := resolver.FindByID(c.Request.Context(), userID)
-		if err != nil {
-			// Unknown or deleted account: do not leak the difference between the two cases.
-			response.Fail(c, response.ErrForbidden("Insufficient permissions"))
-			c.Abort()
-			return
-		}
-
-		if user.Role != required {
+		if err != nil || user == nil || user.Status != domainaccount.UserStatusActive || user.Role != required {
+			// Unknown, inactive, or unauthorized account: do not leak which condition failed.
 			response.Fail(c, response.ErrForbidden("Insufficient permissions"))
 			c.Abort()
 			return

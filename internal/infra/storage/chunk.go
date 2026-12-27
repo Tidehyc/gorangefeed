@@ -33,15 +33,23 @@ func NewChunkStorage(baseDir string) (*ChunkStorage, error) {
 	return &ChunkStorage{baseDir: cleanDir}, nil
 }
 
-// sanitizeID ensures identifier contains only alphanumeric characters or hyphens to prevent path traversal.
+// sanitizeID ensures identifier is non-empty and contains only [a-zA-Z0-9_-] to prevent path traversal
+// and directory-root wipes (e.g. "" or ".").
 func sanitizeID(id string) error {
-	if strings.Contains(id, "..") || strings.Contains(id, "/") || strings.Contains(id, "\\") {
-		return fmt.Errorf("invalid path characters in id: %s", id)
+	if id == "" || id == "." || id == ".." {
+		return fmt.Errorf("invalid path id: %q", id)
+	}
+	for _, r := range id {
+		isAlphaNum := (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9')
+		if !isAlphaNum && r != '-' && r != '_' {
+			return fmt.Errorf("invalid path characters in id: %s", id)
+		}
 	}
 	return nil
 }
 
-// SaveChunk writes a single chunk to the temporary directory while validating its MD5 hash.
+// SaveChunk writes a single chunk to an isolated temp file, enforces size and MD5 validation,
+// and atomically renames it into place so failed or concurrent retries cannot corrupt a valid chunk.
 func (s *ChunkStorage) SaveChunk(uploadID string, chunkIndex int, expectedMD5 string, src io.Reader) (int64, error) {
 	if err := sanitizeID(uploadID); err != nil {
 		return 0, err
@@ -56,26 +64,39 @@ func (s *ChunkStorage) SaveChunk(uploadID string, chunkIndex int, expectedMD5 st
 	}
 
 	chunkPath := filepath.Join(tmpDir, fmt.Sprintf("%d", chunkIndex))
-	dst, err := os.OpenFile(chunkPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+	dst, err := os.CreateTemp(tmpDir, fmt.Sprintf(".chunk-%d-*", chunkIndex))
 	if err != nil {
-		return 0, fmt.Errorf("failed to create chunk file: %w", err)
+		return 0, fmt.Errorf("failed to create temp chunk file: %w", err)
 	}
+	tempPath := dst.Name()
+	cleanupTemp := true
+	defer func() {
+		if cleanupTemp {
+			_ = os.Remove(tempPath)
+		}
+	}()
 
 	hasher := md5.New()
 	multiWriter := io.MultiWriter(dst, hasher)
 
-	written, err := io.Copy(multiWriter, src)
+	written, err := io.Copy(multiWriter, io.LimitReader(src, domainupload.MaxFileSize+1))
 	_ = dst.Close()
 	if err != nil {
-		_ = os.Remove(chunkPath)
 		return 0, fmt.Errorf("failed to write chunk file: %w", err)
+	}
+	if written > domainupload.MaxFileSize {
+		return 0, domainupload.ErrFileSizeExceeded
 	}
 
 	actualHash := fmt.Sprintf("%x", hasher.Sum(nil))
 	if expectedMD5 != "" && !strings.EqualFold(actualHash, expectedMD5) {
-		_ = os.Remove(chunkPath)
 		return 0, domainupload.ErrChunkHashMismatch
 	}
+
+	if err := os.Rename(tempPath, chunkPath); err != nil {
+		return 0, fmt.Errorf("failed to commit chunk file: %w", err)
+	}
+	cleanupTemp = false
 
 	return written, nil
 }
@@ -118,7 +139,7 @@ func (s *ChunkStorage) MergeChunks(uploadID string, totalChunks int, authorID in
 			return "", 0, fmt.Errorf("missing chunk %d: %w", i, err)
 		}
 
-		n, err := io.Copy(destFile, cf)
+		n, err := io.Copy(destFile, io.LimitReader(cf, domainupload.MaxFileSize-totalWritten+1))
 		_ = cf.Close()
 		if err != nil {
 			_ = destFile.Close()
@@ -126,6 +147,11 @@ func (s *ChunkStorage) MergeChunks(uploadID string, totalChunks int, authorID in
 			return "", 0, fmt.Errorf("error copying chunk %d: %w", i, err)
 		}
 		totalWritten += n
+		if totalWritten > domainupload.MaxFileSize {
+			_ = destFile.Close()
+			_ = os.Remove(destPath)
+			return "", 0, domainupload.ErrFileSizeExceeded
+		}
 	}
 
 	if err := destFile.Sync(); err != nil {

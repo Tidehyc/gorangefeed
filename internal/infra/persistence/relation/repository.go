@@ -45,22 +45,42 @@ func (r *gormRepository) Follow(ctx context.Context, followerID, vloggerID int64
 		if res.RowsAffected == 1 {
 			followed = true
 
-			// Update follower's following_count
-			if err := tx.Exec(`
-				INSERT INTO relation_stats (user_id, following_count, follower_count, created_at, updated_at)
-				VALUES (?, 1, 0, ?, ?)
-				ON DUPLICATE KEY UPDATE following_count = following_count + 1, updated_at = ?
-			`, followerID, now, now, now).Error; err != nil {
-				return fmt.Errorf("failed to increment follower following_count: %w", err)
+			// Update relation_stats in deterministic ascending user_id order to avoid AB-BA
+			// deadlocks under concurrent mutual follow operations.
+			updateFollowerStats := func() error {
+				if err := tx.Exec(`
+					INSERT INTO relation_stats (user_id, following_count, follower_count, created_at, updated_at)
+					VALUES (?, 1, 0, ?, ?)
+					ON DUPLICATE KEY UPDATE following_count = following_count + 1, updated_at = ?
+				`, followerID, now, now, now).Error; err != nil {
+					return fmt.Errorf("failed to increment follower following_count: %w", err)
+				}
+				return nil
 			}
-
-			// Update vlogger's follower_count
-			if err := tx.Exec(`
-				INSERT INTO relation_stats (user_id, following_count, follower_count, created_at, updated_at)
-				VALUES (?, 0, 1, ?, ?)
-				ON DUPLICATE KEY UPDATE follower_count = follower_count + 1, updated_at = ?
-			`, vloggerID, now, now, now).Error; err != nil {
-				return fmt.Errorf("failed to increment vlogger follower_count: %w", err)
+			updateVloggerStats := func() error {
+				if err := tx.Exec(`
+					INSERT INTO relation_stats (user_id, following_count, follower_count, created_at, updated_at)
+					VALUES (?, 0, 1, ?, ?)
+					ON DUPLICATE KEY UPDATE follower_count = follower_count + 1, updated_at = ?
+				`, vloggerID, now, now, now).Error; err != nil {
+					return fmt.Errorf("failed to increment vlogger follower_count: %w", err)
+				}
+				return nil
+			}
+			if followerID < vloggerID {
+				if err := updateFollowerStats(); err != nil {
+					return err
+				}
+				if err := updateVloggerStats(); err != nil {
+					return err
+				}
+			} else {
+				if err := updateVloggerStats(); err != nil {
+					return err
+				}
+				if err := updateFollowerStats(); err != nil {
+					return err
+				}
 			}
 
 			// Persist outbox event if present
@@ -97,22 +117,42 @@ func (r *gormRepository) Unfollow(ctx context.Context, followerID, vloggerID int
 		if res.RowsAffected == 1 {
 			unfollowed = true
 
-			// Decrement follower's following_count with GREATEST
-			if err := tx.Exec(`
-				UPDATE relation_stats 
-				SET following_count = GREATEST(following_count - 1, 0), updated_at = ? 
-				WHERE user_id = ?
-			`, now, followerID).Error; err != nil {
-				return fmt.Errorf("failed to decrement following_count: %w", err)
+			// Update relation_stats in deterministic ascending user_id order to avoid AB-BA
+			// deadlocks under concurrent mutual unfollow operations.
+			updateFollowerStats := func() error {
+				if err := tx.Exec(`
+					UPDATE relation_stats 
+					SET following_count = GREATEST(following_count - 1, 0), updated_at = ? 
+					WHERE user_id = ?
+				`, now, followerID).Error; err != nil {
+					return fmt.Errorf("failed to decrement following_count: %w", err)
+				}
+				return nil
 			}
-
-			// Decrement vlogger's follower_count with GREATEST
-			if err := tx.Exec(`
-				UPDATE relation_stats 
-				SET follower_count = GREATEST(follower_count - 1, 0), updated_at = ? 
-				WHERE user_id = ?
-			`, now, vloggerID).Error; err != nil {
-				return fmt.Errorf("failed to decrement follower_count: %w", err)
+			updateVloggerStats := func() error {
+				if err := tx.Exec(`
+					UPDATE relation_stats 
+					SET follower_count = GREATEST(follower_count - 1, 0), updated_at = ? 
+					WHERE user_id = ?
+				`, now, vloggerID).Error; err != nil {
+					return fmt.Errorf("failed to decrement follower_count: %w", err)
+				}
+				return nil
+			}
+			if followerID < vloggerID {
+				if err := updateFollowerStats(); err != nil {
+					return err
+				}
+				if err := updateVloggerStats(); err != nil {
+					return err
+				}
+			} else {
+				if err := updateVloggerStats(); err != nil {
+					return err
+				}
+				if err := updateFollowerStats(); err != nil {
+					return err
+				}
 			}
 
 			if outboxEvent != nil {

@@ -218,8 +218,8 @@ func TestRequireRole(t *testing.T) {
 	jwtMgr, r := setupAuthTest()
 
 	resolver := &mockRoleResolver{users: map[int64]*domainaccount.User{
-		5005: {ID: 5005, Role: domainaccount.RoleAdmin},
-		5006: {ID: 5006, Role: domainaccount.RoleUser},
+		5005: {ID: 5005, Role: domainaccount.RoleAdmin, Status: domainaccount.UserStatusActive},
+		5006: {ID: 5006, Role: domainaccount.RoleUser, Status: domainaccount.UserStatusActive},
 	}}
 
 	r.GET("/admin", JWTAuth(jwtMgr, nil), RequireRole(resolver, domainaccount.RoleAdmin), func(c *gin.Context) {

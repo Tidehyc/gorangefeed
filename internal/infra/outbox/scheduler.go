@@ -157,6 +157,9 @@ func (s *Scheduler) PollAndDispatch(ctx context.Context) (int, error) {
 	}
 
 	for _, event := range events {
+		if ctx.Err() != nil {
+			break
+		}
 		if err := s.dispatchEvent(ctx, event); err != nil {
 			slog.Warn("failed to dispatch outbox event", "event_id", event.EventID, "type", event.EventType, "attempts", event.Attempts, "error", err)
 		}
@@ -214,10 +217,11 @@ func (s *Scheduler) Start(ctx context.Context) error {
 	runCtx, cancel := context.WithCancel(ctx)
 	s.cancel = cancel
 	s.running = true
+	// Register goroutines before releasing s.mu so a concurrent Stop() cannot race Wait() with Add().
+	s.wg.Add(2)
 	s.mu.Unlock()
 
 	// 1. Polling worker goroutine
-	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
 		ticker := time.NewTicker(s.cfg.PollInterval)
@@ -238,7 +242,6 @@ func (s *Scheduler) Start(ctx context.Context) error {
 	}()
 
 	// 2. Lease reclamation worker goroutine
-	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
 		reclaimTicker := time.NewTicker(s.cfg.ReclaimInterval)

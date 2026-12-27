@@ -201,6 +201,11 @@ func (h *Handler) Stream(c *gin.Context) {
 		return
 	}
 
+	// Clear any server-level WriteTimeout (e.g. 10s default) so long-lived SSE streams
+	// survive past the 15s keepalive interval.
+	rc := http.NewResponseController(c.Writer)
+	_ = rc.SetWriteDeadline(time.Time{})
+
 	// 2. Set RFC text/event-stream headers
 	c.Header("Content-Type", "text/event-stream")
 	c.Header("Cache-Control", "no-cache")
@@ -209,10 +214,18 @@ func (h *Handler) Stream(c *gin.Context) {
 	c.Status(http.StatusOK)
 
 	// Send reconnect retry advice (3 seconds)
-	_, _ = c.Writer.Write([]byte("retry: 3000\n\n"))
+	if _, err := c.Writer.Write([]byte("retry: 3000\n\n")); err != nil {
+		return
+	}
 	flusher.Flush()
 
-	// 3. 60s overlapping catch-up for reconnecting clients
+	// 3. Register client BEFORE catch-up query so notifications arriving during catch-up
+	// are buffered in ch instead of being dropped.
+	ch := h.hub.Register(targetUID)
+	defer h.hub.Unregister(targetUID, ch)
+
+	// 4. 60s overlapping catch-up for reconnecting clients
+	var maxCaughtUpID int64
 	lastEventID := c.GetHeader("Last-Event-ID")
 	if lastEventID == "" {
 		lastEventID = c.Query("last_event_id")
@@ -221,18 +234,19 @@ func (h *Handler) Stream(c *gin.Context) {
 		missed, err := h.hub.GetCatchUpNotifications(c.Request.Context(), targetUID, lastEventID)
 		if err == nil {
 			for _, notif := range missed {
+				if notif != nil && notif.ID > maxCaughtUpID {
+					maxCaughtUpID = notif.ID
+				}
 				msg, msgErr := servicenotification.NewNotificationSSEMessage(notif)
 				if msgErr == nil {
-					_, _ = c.Writer.Write(msg.Format())
+					if _, err := c.Writer.Write(msg.Format()); err != nil {
+						return
+					}
 					flusher.Flush()
 				}
 			}
 		}
 	}
-
-	// 4. Register client to hub channel
-	ch := h.hub.Register(targetUID)
-	defer h.hub.Unregister(targetUID, ch)
 
 	ticker := time.NewTicker(servicenotification.KeepaliveInterval)
 	defer ticker.Stop()
@@ -243,14 +257,23 @@ func (h *Handler) Stream(c *gin.Context) {
 		case <-c.Request.Context().Done():
 			return
 		case <-ticker.C:
-			_, _ = c.Writer.Write([]byte(": keepalive\n\n"))
+			if _, err := c.Writer.Write([]byte(": keepalive\n\n")); err != nil {
+				return
+			}
 			flusher.Flush()
 		case msg, ok := <-ch:
 			if !ok {
 				// Channel closed by Hub (e.g. server restarting or drain)
 				return
 			}
-			_, _ = c.Writer.Write(msg.Format())
+			if maxCaughtUpID > 0 && msg != nil && msg.ID != "" {
+				if _, id, err := domainnotification.ParseSSEEventID(msg.ID); err == nil && id <= maxCaughtUpID {
+					continue
+				}
+			}
+			if _, err := c.Writer.Write(msg.Format()); err != nil {
+				return
+			}
 			flusher.Flush()
 		}
 	}

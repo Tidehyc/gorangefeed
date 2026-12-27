@@ -99,7 +99,9 @@ func NewDelayedScheduler(
 
 // SetOnPublishedHook allows wiring an optional hook invoked when a scheduled video is published.
 func (s *DelayedScheduler) SetOnPublishedHook(hook func(ctx context.Context, videoID int64, publishSeq int64)) {
+	s.mu.Lock()
 	s.onPublishedHook = hook
+	s.mu.Unlock()
 }
 
 // Enqueue adds a task ID to the Redis delay sorted set scored by its target Unix timestamp.
@@ -272,19 +274,27 @@ func (s *DelayedScheduler) processSingleTask(ctx context.Context, taskID string)
 		_ = s.pageCache.DeletePage(ctx, "feed:page:global:public:0:2:v1")
 	}
 
-	if s.onPublishedHook != nil {
-		s.onPublishedHook(ctx, video.ID, publishSeq)
+	s.mu.Lock()
+	hook := s.onPublishedHook
+	s.mu.Unlock()
+	if hook != nil {
+		hook(ctx, video.ID, publishSeq)
 	}
 
 	return true, nil
 }
 
-func (s *DelayedScheduler) releaseLock(ctx context.Context, lockKey string) {
-	// Simple lock release (or Lua check-and-del)
-	val, err := s.rdb.Get(ctx, lockKey).Result()
-	if err == nil && val == s.workerID {
-		_ = s.rdb.Del(ctx, lockKey).Err()
-	}
+var releaseLockScript = redis.NewScript(`
+if redis.call("get", KEYS[1]) == ARGV[1] then
+	return redis.call("del", KEYS[1])
+end
+return 0
+`)
+
+func (s *DelayedScheduler) releaseLock(_ context.Context, lockKey string) {
+	relCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	_ = releaseLockScript.Run(relCtx, s.rdb, []string{lockKey}, s.workerID).Err()
 }
 
 // Start launches the background scheduler loop.
@@ -295,10 +305,11 @@ func (s *DelayedScheduler) Start(ctx context.Context) {
 		return
 	}
 	s.running = true
-	s.stopCh = make(chan struct{})
+	stopCh := make(chan struct{})
+	s.stopCh = stopCh
+	s.wg.Add(1)
 	s.mu.Unlock()
 
-	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
 		ticker := time.NewTicker(s.pollInterval)
@@ -308,7 +319,7 @@ func (s *DelayedScheduler) Start(ctx context.Context) {
 			select {
 			case <-ctx.Done():
 				return
-			case <-s.stopCh:
+			case <-stopCh:
 				return
 			case <-ticker.C:
 				_, _ = s.ProcessDueTasks(ctx)

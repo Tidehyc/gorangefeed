@@ -2,7 +2,9 @@ package middleware
 
 import (
 	"log/slog"
+	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -68,13 +70,14 @@ func AccessLog(logger *slog.Logger) gin.HandlerFunc {
 		statusCode := c.Writer.Status()
 		clientIP := c.ClientIP()
 		reqID, _ := c.Get(ContextKeyRequestID)
+		reqIDStr, _ := reqID.(string)
 
 		if rawQuery != "" {
-			path = path + "?" + rawQuery
+			path = path + "?" + redactSensitiveQuery(rawQuery)
 		}
 
 		logger.Info("http request",
-			slog.String("request_id", reqID.(string)),
+			slog.String("request_id", reqIDStr),
 			slog.String("method", c.Request.Method),
 			slog.String("path", path),
 			slog.Int("status", statusCode),
@@ -82,6 +85,20 @@ func AccessLog(logger *slog.Logger) gin.HandlerFunc {
 			slog.String("client_ip", clientIP),
 		)
 	}
+}
+
+func redactSensitiveQuery(rawQuery string) string {
+	vals, err := url.ParseQuery(rawQuery)
+	if err != nil {
+		return "REDACTED"
+	}
+	for k := range vals {
+		switch strings.ToLower(k) {
+		case "token", "ticket", "access_token", "refresh_token":
+			vals[k] = []string{"REDACTED"}
+		}
+	}
+	return vals.Encode()
 }
 
 // Metrics records Prometheus counters and histograms for HTTP requests.

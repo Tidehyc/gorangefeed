@@ -104,6 +104,9 @@ func (h *Handler) UploadChunk(c *gin.Context) {
 		return
 	}
 
+	// Bound multipart body before FormFile triggers ParseMultipartForm disk buffering.
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, domainupload.MaxFileSize+(1<<20))
+
 	uploadID := strings.TrimSpace(c.PostForm("upload_id"))
 	if uploadID == "" {
 		response.Fail(c, response.ErrInvalidParam("Missing upload_id parameter"))

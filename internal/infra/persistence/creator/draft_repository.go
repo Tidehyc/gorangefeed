@@ -8,6 +8,7 @@ import (
 	domaincreator "github.com/Tidehyc/gorangefeed/internal/domain/creator"
 	domainvideo "github.com/Tidehyc/gorangefeed/internal/domain/video"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type gormDraftRepository struct {
@@ -194,7 +195,7 @@ func (r *gormDraftRepository) PublishDraft(
 
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var model DraftModel
-		if err := tx.Set("gorm:query_option", "FOR UPDATE").
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
 			Where("id = ? AND status != ?", draftID, int8(domaincreator.DraftStatusDeleted)).
 			First(&model).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {

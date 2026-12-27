@@ -534,7 +534,12 @@ func (s *service) ListFollowingFeed(ctx context.Context, viewerID int64, cursor 
 }
 
 func (s *service) hydrateFeedPage(ctx context.Context, cachedPage *domainfeed.CachedPage, viewerID int64) (*domainfeed.FeedPage, error) {
-	if cachedPage == nil || len(cachedPage.VideoIDs) == 0 {
+	if cachedPage == nil {
+		return &domainfeed.FeedPage{
+			Items: []*domainfeed.FeedItem{},
+		}, nil
+	}
+	if len(cachedPage.VideoIDs) == 0 {
 		return &domainfeed.FeedPage{
 			Items:      []*domainfeed.FeedItem{},
 			NextCursor: cachedPage.NextCursor,
@@ -958,7 +963,11 @@ func (s *service) hotPageIDs(ctx context.Context, asOf int64, asOfTime time.Time
 					delete(s.hotCache, k)
 				}
 			}
-			s.hotCache[key] = entry
+			// Hard cap prevents unbounded memory growth when callers rotate distinct as_of/offset keys.
+			const maxHotCacheEntries = 512
+			if len(s.hotCache) < maxHotCacheEntries {
+				s.hotCache[key] = entry
+			}
 			s.hotCacheMu.Unlock()
 		}
 		return entry, nil

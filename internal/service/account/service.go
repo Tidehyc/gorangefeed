@@ -173,6 +173,17 @@ func (s *service) RefreshToken(ctx context.Context, refreshTokenStr string) (*To
 		return nil, response.ErrUnauthorized("User account is inactive or suspended")
 	}
 
+	// Enforce credential invalidation cutoffs (e.g. after ChangePassword or DeleteAccount) on
+	// refresh tokens too; otherwise a compromised refresh token keeps minting fresh access tokens.
+	var issuedAt time.Time
+	if refClaims.IssuedAt != nil {
+		issuedAt = refClaims.IssuedAt.Time
+	}
+	if invalidated, err := s.tokenStore.IsUserTokenInvalidated(ctx, refClaims.UserID, issuedAt); err == nil && invalidated {
+		_ = s.tokenStore.RevokeSession(ctx, refClaims.SessionID)
+		return nil, response.ErrUnauthorized("Refresh token invalidated by credential change")
+	}
+
 	newTokenID := uuid.NewString()
 	rotationResult, err := s.tokenStore.RotateSession(ctx, refClaims.SessionID, refClaims.TokenID, newTokenID, s.cfg.RefreshTTL)
 	if err != nil {

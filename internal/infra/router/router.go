@@ -101,13 +101,21 @@ func NewRouter(deps DependencyChecks) *gin.Engine {
 	return r
 }
 
-// MountMediaRoutes mounts the media uploads directory to the /media route,
-// providing HTTP 206 Range support and disabling directory browsing.
+// MountMediaRoutes mounts only validated public media subdirectories under /media,
+// providing HTTP 206 Range support, disabling directory browsing, and preventing MIME sniffing.
+// Temporary chunk directories (e.g. tmp/) are intentionally never exposed.
 func MountMediaRoutes(r *gin.Engine, mediaDir string) {
 	if mediaDir == "" {
 		mediaDir = "uploads"
 	}
-	r.Static("/media", mediaDir)
+	mediaGroup := r.Group("/media")
+	mediaGroup.Use(func(c *gin.Context) {
+		c.Header("X-Content-Type-Options", "nosniff")
+		c.Next()
+	})
+	mediaGroup.Static("/avatars", filepath.Join(mediaDir, "avatars"))
+	mediaGroup.Static("/videos", filepath.Join(mediaDir, "videos"))
+	mediaGroup.Static("/covers", filepath.Join(mediaDir, "covers"))
 }
 
 // MountWebRoutes mounts the web client.

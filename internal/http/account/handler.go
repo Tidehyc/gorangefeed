@@ -230,6 +230,9 @@ func (h *Handler) UploadAvatar(c *gin.Context) {
 		return
 	}
 
+	// Bound multipart body before FormFile triggers ParseMultipartForm buffering.
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, storage.MaxAvatarSize+(1<<20))
+
 	fileHeader, err := c.FormFile("file")
 	if err != nil {
 		response.Fail(c, response.ErrInvalidParam("Missing avatar file in 'file' form-data field"))

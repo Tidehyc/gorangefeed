@@ -13,12 +13,16 @@ import (
 
 // EngagementPayload models generic video engagement payloads from outbox events.
 type EngagementPayload struct {
-	VideoID    int64     `json:"video_id"`
-	UserID     int64     `json:"user_id,omitempty"`
-	AuthorID   int64     `json:"author_id,omitempty"`
-	OccurredAt time.Time `json:"occurred_at,omitempty"`
-	CreatedAt  time.Time `json:"created_at,omitempty"`
-	Timestamp  time.Time `json:"timestamp,omitempty"`
+	VideoID     int64     `json:"video_id"`
+	UserID      int64     `json:"user_id,omitempty"`
+	AuthorID    int64     `json:"author_id,omitempty"`
+	OccurredAt  time.Time `json:"occurred_at,omitempty"`
+	CreatedAt   time.Time `json:"created_at,omitempty"`
+	Timestamp   time.Time `json:"timestamp,omitempty"`
+	LikedAt     time.Time `json:"liked_at,omitempty"`
+	UnlikedAt   time.Time `json:"unliked_at,omitempty"`
+	CommentedAt time.Time `json:"commented_at,omitempty"`
+	DeletedAt   time.Time `json:"deleted_at,omitempty"`
 }
 
 // HotScoreConsumer coordinates real-time engagement score accumulation for sliding hot feed buckets.
@@ -75,11 +79,10 @@ func (c *HotScoreConsumer) HandleEngagementEvent(ctx context.Context, eventID st
 
 	// 3. Determine event timestamp
 	occurredAt := p.OccurredAt
-	if occurredAt.IsZero() {
-		occurredAt = p.CreatedAt
-	}
-	if occurredAt.IsZero() {
-		occurredAt = p.Timestamp
+	for _, cand := range []time.Time{p.CreatedAt, p.Timestamp, p.LikedAt, p.UnlikedAt, p.CommentedAt, p.DeletedAt} {
+		if occurredAt.IsZero() && !cand.IsZero() {
+			occurredAt = cand
+		}
 	}
 	if occurredAt.IsZero() {
 		occurredAt = time.Now().UTC()

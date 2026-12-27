@@ -271,15 +271,15 @@ func (r *feedDBRepository) ListLikeRankVideos(ctx context.Context, cursorLikeCou
 
 	var rows []result
 	query := r.db.WithContext(ctx).Table("videos v").
-		Select("v.id AS video_id, s.like_count AS like_count").
+		Select("s.video_id AS video_id, s.like_count AS like_count").
 		Joins("INNER JOIN video_stats s ON v.id = s.video_id").
 		Where("v.status = ?", 1)
 
 	if cursorLikeCount > 0 || cursorVideoID > 0 {
-		query = query.Where("s.like_count < ? OR (s.like_count = ? AND v.id < ?)", cursorLikeCount, cursorLikeCount, cursorVideoID)
+		query = query.Where("s.like_count < ? OR (s.like_count = ? AND s.video_id < ?)", cursorLikeCount, cursorLikeCount, cursorVideoID)
 	}
 
-	err := query.Order("s.like_count DESC, v.id DESC").
+	err := query.Order("s.like_count DESC, s.video_id DESC").
 		Limit(limit).
 		Scan(&rows).Error
 	if err != nil {

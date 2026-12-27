@@ -25,8 +25,8 @@ type RedisBroadcaster struct {
 	pubsub      *redis.PubSub
 	subscribers []chan *domainnotification.Notification
 	cancel      context.CancelFunc
+	doneCh      chan struct{}
 	closed      atomic.Bool
-	listenOnce  sync.Once
 }
 
 // NewRedisBroadcaster creates a new Redis-backed notification broadcaster.
@@ -41,6 +41,7 @@ func NewRedisBroadcaster(rdb *redis.Client, channel string) (*RedisBroadcaster, 
 		rdb:         rdb,
 		channel:     channel,
 		subscribers: make([]chan *domainnotification.Notification, 0),
+		doneCh:      make(chan struct{}),
 	}, nil
 }
 
@@ -67,42 +68,37 @@ func (b *RedisBroadcaster) Publish(ctx context.Context, notif *domainnotificatio
 // Subscribe subscribes to incoming cluster-wide notifications on this node.
 // Multiple callers receive their own delivery channel.
 func (b *RedisBroadcaster) Subscribe(ctx context.Context) (<-chan *domainnotification.Notification, error) {
-	if b.closed.Load() {
-		return nil, errors.New("broadcaster is closed")
-	}
-
 	ch := make(chan *domainnotification.Notification, 1024)
 
-	var initErr error
-	b.listenOnce.Do(func() {
+	b.mu.Lock()
+	if b.closed.Load() {
+		b.mu.Unlock()
+		return nil, errors.New("broadcaster is closed")
+	}
+	if b.pubsub == nil {
 		subCtx, cancel := context.WithCancel(context.Background())
-		b.cancel = cancel
-
 		pubsub := b.rdb.Subscribe(subCtx, b.channel)
 		if _, err := pubsub.Receive(subCtx); err != nil {
-			initErr = fmt.Errorf("failed to subscribe to redis channel %s: %w", b.channel, err)
 			cancel()
 			_ = pubsub.Close()
-			return
+			b.mu.Unlock()
+			return nil, fmt.Errorf("failed to subscribe to redis channel %s: %w", b.channel, err)
 		}
+		b.cancel = cancel
 		b.pubsub = pubsub
-
 		go b.listenLoop(subCtx, pubsub)
-	})
-
-	if initErr != nil {
-		return nil, initErr
 	}
-
-	b.mu.Lock()
 	b.subscribers = append(b.subscribers, ch)
+	doneCh := b.doneCh
 	b.mu.Unlock()
 
-	// Automatically unsubscribe when subscriber context terminates
+	// Automatically unsubscribe when subscriber context terminates or broadcaster closes.
 	go func() {
 		select {
 		case <-ctx.Done():
 			b.removeSubscriber(ch)
+		case <-doneCh:
+			return
 		}
 	}()
 
@@ -154,20 +150,25 @@ func (b *RedisBroadcaster) removeSubscriber(target chan *domainnotification.Noti
 
 // Close closes the Redis PubSub connection and terminates all active subscriptions.
 func (b *RedisBroadcaster) Close() error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
 	if b.closed.Swap(true) {
 		return nil
 	}
 
-	b.mu.Lock()
-	defer b.mu.Unlock()
-
+	if b.doneCh != nil {
+		close(b.doneCh)
+	}
 	if b.cancel != nil {
 		b.cancel()
+		b.cancel = nil
 	}
 
 	var err error
 	if b.pubsub != nil {
 		err = b.pubsub.Close()
+		b.pubsub = nil
 	}
 
 	for _, sub := range b.subscribers {
@@ -182,6 +183,7 @@ func (b *RedisBroadcaster) Close() error {
 type MemoryBroadcaster struct {
 	mu          sync.RWMutex
 	subscribers []chan *domainnotification.Notification
+	doneCh      chan struct{}
 	closed      atomic.Bool
 }
 
@@ -189,6 +191,7 @@ type MemoryBroadcaster struct {
 func NewMemoryBroadcaster() *MemoryBroadcaster {
 	return &MemoryBroadcaster{
 		subscribers: make([]chan *domainnotification.Notification, 0),
+		doneCh:      make(chan struct{}),
 	}
 }
 
@@ -218,14 +221,18 @@ func (m *MemoryBroadcaster) Publish(ctx context.Context, notif *domainnotificati
 
 // Subscribe registers a new subscriber channel.
 func (m *MemoryBroadcaster) Subscribe(ctx context.Context) (<-chan *domainnotification.Notification, error) {
-	if m.closed.Load() {
-		return nil, errors.New("memory broadcaster is closed")
-	}
-
 	ch := make(chan *domainnotification.Notification, 1024)
 
 	m.mu.Lock()
+	if m.closed.Load() {
+		m.mu.Unlock()
+		return nil, errors.New("memory broadcaster is closed")
+	}
+	if m.doneCh == nil {
+		m.doneCh = make(chan struct{})
+	}
 	m.subscribers = append(m.subscribers, ch)
+	doneCh := m.doneCh
 	m.mu.Unlock()
 
 	go func() {
@@ -240,6 +247,8 @@ func (m *MemoryBroadcaster) Subscribe(ctx context.Context) (<-chan *domainnotifi
 					break
 				}
 			}
+		case <-doneCh:
+			return
 		}
 	}()
 
@@ -248,13 +257,16 @@ func (m *MemoryBroadcaster) Subscribe(ctx context.Context) (<-chan *domainnotifi
 
 // Close closes all subscriber channels and marks the broadcaster closed.
 func (m *MemoryBroadcaster) Close() error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
 	if m.closed.Swap(true) {
 		return nil
 	}
 
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
+	if m.doneCh != nil {
+		close(m.doneCh)
+	}
 	for _, sub := range m.subscribers {
 		close(sub)
 	}

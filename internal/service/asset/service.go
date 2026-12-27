@@ -136,7 +136,14 @@ func (s *Service) UnfavoriteVideo(ctx context.Context, userID, videoID int64, fo
 		}
 		targetFolderID = defaultFolder.ID
 	} else {
-		targetFolderID = *folderID
+		folder, err := s.favoriteRepo.FindFolderByID(ctx, *folderID)
+		if err != nil {
+			return false, err
+		}
+		if folder.UserID != userID {
+			return false, domainasset.ErrFolderAccessDenied
+		}
+		targetFolderID = folder.ID
 	}
 
 	// 3. Create Outbox event

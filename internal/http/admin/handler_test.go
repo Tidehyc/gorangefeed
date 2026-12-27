@@ -81,7 +81,7 @@ func (m *mockRoleResolver) FindByID(ctx context.Context, id int64) (*domainaccou
 	if !ok {
 		return nil, domainaccount.ErrUserNotFound
 	}
-	return &domainaccount.User{ID: id, Role: role}, nil
+	return &domainaccount.User{ID: id, Role: role, Status: domainaccount.UserStatusActive}, nil
 }
 
 // adminRoleResolver grants the admin role to the token owner used by setupAdminRouter.

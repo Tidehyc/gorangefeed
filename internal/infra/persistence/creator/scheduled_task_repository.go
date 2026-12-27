@@ -8,6 +8,7 @@ import (
 
 	domaincreator "github.com/Tidehyc/gorangefeed/internal/domain/creator"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type gormScheduledTaskRepository struct {
@@ -88,7 +89,7 @@ func (r *gormScheduledTaskRepository) Cancel(ctx context.Context, taskID string,
 
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var model ScheduledTaskModel
-		if err := tx.Set("gorm:query_option", "FOR UPDATE").
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
 			Where("task_id = ?", taskID).
 			First(&model).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {

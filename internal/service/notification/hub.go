@@ -90,7 +90,9 @@ func (h *SSEHub) Start(ctx context.Context) error {
 	initMetrics()
 
 	hubCtx, cancel := context.WithCancel(ctx)
+	h.mu.Lock()
 	h.cancel = cancel
+	h.mu.Unlock()
 
 	if h.broadcaster != nil {
 		broadcastCh, err := h.broadcaster.Subscribe(hubCtx)
@@ -247,24 +249,21 @@ func (h *SSEHub) Drain(ctx context.Context) {
 		return
 	}
 
+	restartingMsg := NewRestartingSSEMessage()
+
+	// Hold h.mu while sending and closing so listenBroadcastLoop cannot send on a closed channel.
 	h.mu.Lock()
-	allChannels := make([]chan *SSEMessage, 0)
 	for _, userSubs := range h.clients {
 		for ch := range userSubs {
-			allChannels = append(allChannels, ch)
+			select {
+			case ch <- restartingMsg:
+			default:
+			}
+			close(ch)
 		}
 	}
 	h.clients = make(map[int64]map[chan *SSEMessage]struct{})
 	h.mu.Unlock()
-
-	restartingMsg := NewRestartingSSEMessage()
-	for _, ch := range allChannels {
-		select {
-		case ch <- restartingMsg:
-		default:
-		}
-		close(ch)
-	}
 
 	sseConnectedClients.Set(0)
 
@@ -279,8 +278,12 @@ func (h *SSEHub) Close() error {
 		return nil
 	}
 
-	if h.cancel != nil {
-		h.cancel()
+	h.mu.Lock()
+	cancel := h.cancel
+	h.cancel = nil
+	h.mu.Unlock()
+	if cancel != nil {
+		cancel()
 	}
 
 	h.Drain(context.Background())
@@ -298,18 +301,14 @@ func (h *SSEHub) listenBroadcastLoop(ctx context.Context, broadcastCh <-chan *do
 			}
 			sseBroadcastReceivedTotal.Inc()
 
+			// Quick check before serializing to avoid encoding when no client is connected.
 			h.mu.RLock()
 			userSubs, exists := h.clients[notif.RecipientID]
-			if !exists || len(userSubs) == 0 {
-				h.mu.RUnlock()
+			hasSubs := exists && len(userSubs) > 0
+			h.mu.RUnlock()
+			if !hasSubs {
 				continue
 			}
-
-			targets := make([]chan *SSEMessage, 0, len(userSubs))
-			for ch := range userSubs {
-				targets = append(targets, ch)
-			}
-			h.mu.RUnlock()
 
 			msg, err := NewNotificationSSEMessage(notif)
 			if err != nil {
@@ -322,7 +321,9 @@ func (h *SSEHub) listenBroadcastLoop(ctx context.Context, broadcastCh <-chan *do
 				sseDispatchLatency.Observe(latency)
 			}
 
-			for _, ch := range targets {
+			// Hold RLock across non-blocking sends so Unregister/Drain cannot close ch mid-send.
+			h.mu.RLock()
+			for ch := range h.clients[notif.RecipientID] {
 				select {
 				case ch <- msg:
 					sseBroadcastSentTotal.Inc()
@@ -330,6 +331,7 @@ func (h *SSEHub) listenBroadcastLoop(ctx context.Context, broadcastCh <-chan *do
 					slog.Warn("client channel full, dropping SSE message", "recipient_id", notif.RecipientID)
 				}
 			}
+			h.mu.RUnlock()
 		}
 	}
 }
