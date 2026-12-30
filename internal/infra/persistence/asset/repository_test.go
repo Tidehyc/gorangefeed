@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"sync"
 	"testing"
@@ -47,6 +48,13 @@ func setupTestInfra(t *testing.T) (*gorm.DB, *redis.Client, domainasset.Favorite
 	if err != nil {
 		t.Skipf("skipping asset persistence test: MySQL connection failed (%v)", err)
 		return nil, nil, nil, nil
+	}
+
+	if conn, err := net.DialTimeout("tcp", cfg.Redis.Addr(), 150*time.Millisecond); err != nil {
+		t.Skipf("skipping asset persistence test: Redis port %s unreachable (%v)", cfg.Redis.Addr(), err)
+		return nil, nil, nil, nil
+	} else {
+		_ = conn.Close()
 	}
 
 	rdb, err := infraredis.New(&cfg.Redis)

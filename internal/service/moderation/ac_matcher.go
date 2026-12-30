@@ -3,6 +3,8 @@ package moderation
 import (
 	"strings"
 	"sync"
+	"unicode"
+	"unicode/utf8"
 
 	domainmoderation "github.com/Tidehyc/gorangefeed/internal/domain/moderation"
 )
@@ -13,22 +15,23 @@ type acPattern struct {
 }
 
 type acNode struct {
-	children map[rune]*acNode
-	fail     *acNode
-	patterns []acPattern
+	children    map[rune]*acNode
+	fail        *acNode
+	ownPatterns []acPattern
+	patterns    []acPattern
 }
 
 func newACNode() *acNode {
 	return &acNode{
 		children: make(map[rune]*acNode),
-		patterns: make([]acPattern, 0),
 	}
 }
 
 // ACMatcher implements domainmoderation.SensitiveMatcher using the Aho-Corasick algorithm.
 type ACMatcher struct {
-	mu   sync.RWMutex
-	root *acNode
+	mu        sync.RWMutex
+	root      *acNode
+	rootASCII [128]*acNode
 }
 
 // NewACMatcher creates an initialized ACMatcher with default high-risk and medium-risk vocabularies.
@@ -73,20 +76,30 @@ func (m *ACMatcher) AddWord(word string, riskScore int) {
 		}
 		curr = child
 	}
-	curr.patterns = append(curr.patterns, acPattern{
+	curr.ownPatterns = append(curr.ownPatterns, acPattern{
 		word:      word,
 		riskScore: riskScore,
 	})
 }
 
 // Build constructs the BFS failure links across the Trie.
+// Repeated calls to Build are idempotent.
 func (m *ACMatcher) Build() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	queue := make([]*acNode, 0)
-	for _, child := range m.root.children {
+	var clearASCII [128]*acNode
+	m.rootASCII = clearASCII
+	m.root.fail = nil
+	m.root.patterns = nil
+
+	queue := make([]*acNode, 0, len(m.root.children))
+	for r, child := range m.root.children {
 		child.fail = m.root
+		child.patterns = child.ownPatterns
+		if r >= 0 && r < 128 {
+			m.rootASCII[r] = child
+		}
 		queue = append(queue, child)
 	}
 
@@ -106,8 +119,17 @@ func (m *ACMatcher) Build() {
 			if child.fail == nil {
 				child.fail = m.root
 			}
-			if child.fail != nil && len(child.fail.patterns) > 0 {
-				child.patterns = append(child.patterns, child.fail.patterns...)
+			if len(child.fail.patterns) > 0 {
+				if len(child.ownPatterns) == 0 {
+					child.patterns = child.fail.patterns
+				} else {
+					merged := make([]acPattern, 0, len(child.ownPatterns)+len(child.fail.patterns))
+					merged = append(merged, child.ownPatterns...)
+					merged = append(merged, child.fail.patterns...)
+					child.patterns = merged
+				}
+			} else {
+				child.patterns = child.ownPatterns
 			}
 			queue = append(queue, child)
 		}
@@ -119,34 +141,59 @@ func (m *ACMatcher) Match(text string) domainmoderation.MatchResult {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 
-	cleanText := strings.ToLower(text)
 	curr := m.root
-	matchedMap := make(map[string]int)
+	var matchedMap map[string]int
 	maxRisk := 0
 
-	for _, r := range cleanText {
-		for curr != nil {
-			if next, ok := curr.children[r]; ok {
-				curr = next
+	for _, r := range text {
+		if r >= 'A' && r <= 'Z' {
+			r += 'a' - 'A'
+		} else if r >= utf8.RuneSelf {
+			r = unicode.ToLower(r)
+		}
+
+		for {
+			if curr == m.root {
+				if r >= 0 && r < 128 {
+					if next := m.rootASCII[r]; next != nil {
+						curr = next
+					}
+					break
+				}
+				if next, ok := curr.children[r]; ok {
+					curr = next
+				}
 				break
 			}
-			if curr == m.root {
-				curr = m.root
-				break
+			if len(curr.children) > 0 {
+				if next, ok := curr.children[r]; ok {
+					curr = next
+					break
+				}
 			}
 			curr = curr.fail
-		}
-		if curr == nil {
-			curr = m.root
+			if curr == nil {
+				curr = m.root
+			}
 		}
 
 		if len(curr.patterns) > 0 {
+			if matchedMap == nil {
+				matchedMap = make(map[string]int)
+			}
 			for _, pat := range curr.patterns {
 				matchedMap[pat.word] = pat.riskScore
 				if pat.riskScore > maxRisk {
 					maxRisk = pat.riskScore
 				}
 			}
+		}
+	}
+
+	if len(matchedMap) == 0 {
+		return domainmoderation.MatchResult{
+			MatchedWords: []string{},
+			RiskScore:    0,
 		}
 	}
 

@@ -13,6 +13,7 @@ import (
 // TestAudit_RefreshToken_RejectedAfterChangePassword verifies that refresh tokens issued before
 // ChangePassword are rejected and their sessions revoked, preventing indefinite credential bypass.
 func TestAudit_RefreshToken_RejectedAfterChangePassword(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	cfg := config.JWTConfig{
 		AccessSecret:  "test_secret_for_access_123456",

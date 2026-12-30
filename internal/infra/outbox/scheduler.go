@@ -160,7 +160,7 @@ func (s *Scheduler) PollAndDispatch(ctx context.Context) (int, error) {
 		if ctx.Err() != nil {
 			break
 		}
-		if err := s.dispatchEvent(ctx, event); err != nil {
+		if err := s.dispatchEvent(ctx, event, leaseToken); err != nil {
 			slog.Warn("failed to dispatch outbox event", "event_id", event.EventID, "type", event.EventType, "attempts", event.Attempts, "error", err)
 		}
 	}
@@ -168,18 +168,18 @@ func (s *Scheduler) PollAndDispatch(ctx context.Context) (int, error) {
 	return len(events), nil
 }
 
-func (s *Scheduler) dispatchEvent(ctx context.Context, event *domainoutbox.Event) error {
+func (s *Scheduler) dispatchEvent(ctx context.Context, event *domainoutbox.Event, leaseToken string) error {
 	pubErr := s.publisher.Publish(ctx, event)
 	if pubErr == nil {
 		outboxDispatchedTotal.Inc()
-		// Delivery successful -> mark as sent
-		if err := s.repo.MarkSent(ctx, event.EventID); err != nil {
+		// Delivery successful -> mark as sent (fenced by leaseToken)
+		if err := s.repo.MarkSent(ctx, event.EventID, leaseToken); err != nil {
 			return fmt.Errorf("failed to mark sent for event %s: %w", event.EventID, err)
 		}
 		return nil
 	}
 
-	// Delivery failed -> calculate backoff and schedule retry or mark dead
+	// Delivery failed -> calculate backoff and schedule retry or mark dead (fenced by leaseToken)
 	backoff, dead := CalculateBackoff(event.Attempts, s.cfg.MaxAttempts)
 	if dead {
 		outboxDeadTotal.Inc()
@@ -188,7 +188,7 @@ func (s *Scheduler) dispatchEvent(ctx context.Context, event *domainoutbox.Event
 	}
 
 	nextRetry := time.Now().Add(backoff)
-	if err := s.repo.MarkFailedWithBackoff(ctx, event.EventID, nextRetry, pubErr.Error(), dead); err != nil {
+	if err := s.repo.MarkFailedWithBackoff(ctx, event.EventID, leaseToken, nextRetry, pubErr.Error(), dead); err != nil {
 		return fmt.Errorf("failed to mark backoff for event %s: %w", event.EventID, err)
 	}
 

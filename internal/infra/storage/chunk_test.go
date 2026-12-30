@@ -77,10 +77,16 @@ func TestChunkStorage_SaveAndMerge(t *testing.T) {
 		t.Fatalf("expected non-empty playURL")
 	}
 
-	// 5. Verify temporary directory is cleaned up
+	// 5. Verify temporary directory is preserved until caller commits and calls CleanSession
 	tmpDir := filepath.Join(tempDir, "tmp", uploadID)
+	if _, err := os.Stat(tmpDir); err != nil {
+		t.Fatalf("expected tmpDir to remain after MergeChunks until CleanSession, got: %v", err)
+	}
+	if err := store.CleanSession(uploadID); err != nil {
+		t.Fatalf("CleanSession failed: %v", err)
+	}
 	if _, err := os.Stat(tmpDir); !os.IsNotExist(err) {
-		t.Fatalf("expected tmpDir to be cleaned up after merge, but it exists")
+		t.Fatalf("expected tmpDir to be cleaned up after CleanSession, but it exists")
 	}
 }
 

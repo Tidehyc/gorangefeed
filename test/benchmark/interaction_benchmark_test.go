@@ -35,7 +35,7 @@ func BenchmarkInteraction_ConcurrentLikes_SameVideo_Parallel(b *testing.B) {
 	b.RunParallel(func(pb *testing.PB) {
 		for pb.Next() {
 			userID := atomic.AddInt64(&uidGen, 1)
-			// Alternating like and unlike to keep database state bounded while exercising full transaction
+			// Only exercises LikeVideo (does not alternate UnlikeVideo).
 			err := bCtx.InteractionSvc.LikeVideo(ctx, userID, hotVideoID)
 			if err != nil {
 				b.Fatalf("concurrent like failed: %v", err)
@@ -87,7 +87,7 @@ func BenchmarkOutbox_ClaimLease_And_Dispatch_Parallel(b *testing.B) {
 			}
 			// Simulate immediate acknowledge if events claimed
 			for _, e := range claimed {
-				_ = bCtx.OutboxRepo.MarkSent(ctx, e.EventID)
+				_ = bCtx.OutboxRepo.MarkSent(ctx, e.EventID, workerToken)
 			}
 		}
 	})

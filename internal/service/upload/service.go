@@ -11,6 +11,14 @@ import (
 	"github.com/google/uuid"
 )
 
+const uploadStateTransitionTimeout = 5 * time.Second
+
+// mergedFileRemover is an optional storage capability used to remove a merged video artifact
+// if committing Completed in the database fails.
+type mergedFileRemover interface {
+	RemoveMergedFile(playURL string) error
+}
+
 // Storage defines the file storage operations required by the upload service.
 type Storage interface {
 	SaveChunk(uploadID string, chunkIndex int, expectedMD5 string, src io.Reader) (int64, error)
@@ -245,18 +253,35 @@ func (s *service) Complete(ctx context.Context, userID int64, uploadID string) (
 	// Stream merge chunks into final video file and validate MP4 format
 	playURL, totalWritten, err := s.storage.MergeChunks(uploadID, session.TotalChunks, userID)
 	if err != nil {
-		// Rollback status to Uploading so user/client can retry or re-upload corrupted chunk
-		_, _ = s.sessionRepo.TransitionStatus(ctx, uploadID, domainupload.UploadStatusMerging, domainupload.UploadStatusUploading, "")
+		// Rollback status to Uploading using a non-canceled context so client disconnect cannot strand Merging.
+		rbCtx, rbCancel := context.WithTimeout(context.WithoutCancel(ctx), uploadStateTransitionTimeout)
+		_, _ = s.sessionRepo.TransitionStatus(rbCtx, uploadID, domainupload.UploadStatusMerging, domainupload.UploadStatusUploading, "")
+		rbCancel()
 		return nil, err
 	}
 
 	// Final transition MySQL status: Merging -> Completed with playURL
-	if _, err := s.sessionRepo.TransitionStatus(ctx, uploadID, domainupload.UploadStatusMerging, domainupload.UploadStatusCompleted, playURL); err != nil {
-		return nil, err
+	commitCtx, commitCancel := context.WithTimeout(context.WithoutCancel(ctx), uploadStateTransitionTimeout)
+	committed, err := s.sessionRepo.TransitionStatus(commitCtx, uploadID, domainupload.UploadStatusMerging, domainupload.UploadStatusCompleted, playURL)
+	commitCancel()
+	if err != nil || !committed {
+		if remover, ok := s.storage.(mergedFileRemover); ok {
+			_ = remover.RemoveMergedFile(playURL)
+		}
+		rbCtx, rbCancel := context.WithTimeout(context.WithoutCancel(ctx), uploadStateTransitionTimeout)
+		_, _ = s.sessionRepo.TransitionStatus(rbCtx, uploadID, domainupload.UploadStatusMerging, domainupload.UploadStatusUploading, "")
+		rbCancel()
+		if err != nil {
+			return nil, err
+		}
+		return nil, domainupload.ErrMergeConflict
 	}
 
-	// Cleanup Redis bitmap
-	_ = s.bitmapStore.DeleteBitmap(ctx, uploadID)
+	// Only after Completed is committed, clean up temporary chunks and Redis bitmap.
+	_ = s.storage.CleanSession(uploadID)
+	cleanCtx, cleanCancel := context.WithTimeout(context.WithoutCancel(ctx), uploadStateTransitionTimeout)
+	_ = s.bitmapStore.DeleteBitmap(cleanCtx, uploadID)
+	cleanCancel()
 
 	return &CompleteResult{
 		UploadID: uploadID,

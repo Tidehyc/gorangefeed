@@ -32,4 +32,7 @@ type Repository interface {
 
 	// GetStats retrieves relation statistics for a user.
 	GetStats(ctx context.Context, userID int64) (*RelationStats, error)
+
+	// BatchGetStats retrieves relation statistics for multiple users in a single query.
+	BatchGetStats(ctx context.Context, userIDs []int64) (map[int64]*RelationStats, error)
 }

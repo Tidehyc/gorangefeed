@@ -305,3 +305,20 @@ func (r *gormRepository) GetStats(ctx context.Context, userID int64) (*domainrel
 	}
 	return toDomainStats(&m), nil
 }
+
+// BatchGetStats retrieves relation statistics for multiple users in a single query.
+func (r *gormRepository) BatchGetStats(ctx context.Context, userIDs []int64) (map[int64]*domainrelation.RelationStats, error) {
+	res := make(map[int64]*domainrelation.RelationStats, len(userIDs))
+	if len(userIDs) == 0 {
+		return res, nil
+	}
+
+	var models []RelationStatsModel
+	if err := r.db.WithContext(ctx).Where("user_id IN ?", userIDs).Find(&models).Error; err != nil {
+		return nil, fmt.Errorf("failed to batch get relation stats: %w", err)
+	}
+	for i := range models {
+		res[models[i].UserID] = toDomainStats(&models[i])
+	}
+	return res, nil
+}

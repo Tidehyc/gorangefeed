@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func validBaseConfig() *Config {
@@ -35,6 +36,12 @@ func validBaseConfig() *Config {
 		RabbitMQ: RabbitMQConfig{
 			Host: "127.0.0.1",
 			Port: 5673,
+		},
+		JWT: JWTConfig{
+			AccessSecret:  "test_access_secret_key_for_config",
+			RefreshSecret: "test_refresh_secret_key_for_config",
+			AccessTTL:     2 * time.Hour,
+			RefreshTTL:    7 * 24 * time.Hour,
 		},
 	}
 }
@@ -251,6 +258,8 @@ rabbitmq:
 	os.Setenv("REDIS_PORT", "6379")
 	os.Setenv("RABBITMQ_HOST", "mq.prod")
 	os.Setenv("RABBITMQ_PORT", "5672")
+	os.Setenv("JWT_ACCESS_SECRET", "prod-override-access-secret-key-32bytes!")
+	os.Setenv("JWT_REFRESH_SECRET", "prod-override-refresh-secret-key-32bytes!")
 
 	defer func() {
 		os.Unsetenv("APP_ENV")
@@ -266,6 +275,8 @@ rabbitmq:
 		os.Unsetenv("REDIS_PORT")
 		os.Unsetenv("RABBITMQ_HOST")
 		os.Unsetenv("RABBITMQ_PORT")
+		os.Unsetenv("JWT_ACCESS_SECRET")
+		os.Unsetenv("JWT_REFRESH_SECRET")
 	}()
 
 	cfg, err := Load(yamlPath)

@@ -2,8 +2,12 @@ package outbox
 
 import (
 	"context"
+	"errors"
 	"time"
 )
+
+// ErrLeaseLost is returned when an outbox worker tries to finalize an event whose lease is no longer held by its token.
+var ErrLeaseLost = errors.New("outbox lease lost or token mismatch")
 
 // Repository defines storage contracts for transactional outbox pattern.
 type Repository interface {
@@ -17,11 +21,12 @@ type Repository interface {
 	// ReclaimExpiredLeases resets sending events whose lease has expired back to pending.
 	ReclaimExpiredLeases(ctx context.Context) (int64, error)
 
-	// MarkSent marks an event as successfully published.
-	MarkSent(ctx context.Context, eventID string) error
+	// MarkSent marks an event as successfully published only if still leased by leaseToken.
+	MarkSent(ctx context.Context, eventID string, leaseToken string) error
 
-	// MarkFailedWithBackoff schedules a retry with exponential backoff or marks as dead if max attempts exceeded.
-	MarkFailedWithBackoff(ctx context.Context, eventID string, nextRetry time.Time, lastErr string, dead bool) error
+	// MarkFailedWithBackoff schedules a retry with exponential backoff or marks as dead if max attempts exceeded,
+	// only if still leased by leaseToken.
+	MarkFailedWithBackoff(ctx context.Context, eventID string, leaseToken string, nextRetry time.Time, lastErr string, dead bool) error
 
 	// CountByStatus returns the number of events currently in the given status.
 	CountByStatus(ctx context.Context, status Status) (int64, error)

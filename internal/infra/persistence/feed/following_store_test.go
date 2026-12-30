@@ -2,8 +2,10 @@ package feed_test
 
 import (
 	"context"
+	"net"
 	"os"
 	"testing"
+	"time"
 
 	domainfeed "github.com/Tidehyc/gorangefeed/internal/domain/feed"
 	"github.com/Tidehyc/gorangefeed/internal/infra/config"
@@ -34,6 +36,13 @@ func setupFollowingStore(t *testing.T) (*redis.Client, *gorm.DB, domainfeed.Foll
 	if err != nil {
 		t.Skipf("skipping following store test: config load failed (%v)", err)
 		return nil, nil, nil
+	}
+
+	if conn, err := net.DialTimeout("tcp", cfg.Redis.Addr(), 150*time.Millisecond); err != nil {
+		t.Skipf("skipping following store test: Redis port %s unreachable (%v)", cfg.Redis.Addr(), err)
+		return nil, nil, nil
+	} else {
+		_ = conn.Close()
 	}
 
 	rdb, err := infraredis.New(&cfg.Redis)

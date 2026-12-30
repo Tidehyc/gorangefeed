@@ -8,8 +8,8 @@ import (
 	"time"
 )
 
-// BenchmarkFeed_GlobalLatest_L1Hit_Parallel measures throughput of global feed
-// when L1 page cache is hit under massive parallel access (simulating 10,000 video scale).
+// BenchmarkFeed_GlobalLatest_L1Hit_Parallel measures Service-layer throughput (ns/op = 1/QPS,
+// not latency or P99) when L1 page cache is hit with 50 prewarmed videos and default GOMAXPROCS parallelism.
 func BenchmarkFeed_GlobalLatest_L1Hit_Parallel(b *testing.B) {
 	bCtx, cleanup := setupBenchmark(b)
 	if cleanup != nil {
@@ -71,7 +71,7 @@ func BenchmarkFeed_GlobalLatest_Hydrated_Parallel(b *testing.B) {
 	})
 }
 
-// BenchmarkFeed_HotWindow_Aggregation_Parallel measures sliding 60-minute window
+// BenchmarkFeed_HotWindow_Aggregation_Parallel measures sliding 30-minute window
 // ZUNIONSTORE aggregation and snapshot offset pagination.
 func BenchmarkFeed_HotWindow_Aggregation_Parallel(b *testing.B) {
 	bCtx, cleanup := setupBenchmark(b)
@@ -82,7 +82,7 @@ func BenchmarkFeed_HotWindow_Aggregation_Parallel(b *testing.B) {
 	ctx := context.Background()
 	videoIDs, _ := prewarmFeedData(ctx, bCtx, 50)
 
-	// Seed hot score minute buckets for the past 60 minutes
+	// Seed hot score minute buckets for the past 30 minutes
 	now := time.Now().UTC()
 	for m := 0; m < 30; m++ {
 		t := now.Add(-time.Duration(m) * time.Minute)

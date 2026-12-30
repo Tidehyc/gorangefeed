@@ -3,6 +3,7 @@ package scheduler_test
 import (
 	"context"
 	"fmt"
+	"net"
 	"os"
 	"sync"
 	"sync/atomic"
@@ -199,6 +200,13 @@ func setupRedisForSchedulerTest(t *testing.T) (*redis.Client, func()) {
 	if err != nil {
 		t.Skipf("skipping scheduler test: config load failed (%v)", err)
 		return nil, nil
+	}
+
+	if conn, err := net.DialTimeout("tcp", cfg.Redis.Addr(), 150*time.Millisecond); err != nil {
+		t.Skipf("skipping scheduler test: Redis port %s unreachable (%v)", cfg.Redis.Addr(), err)
+		return nil, nil
+	} else {
+		_ = conn.Close()
 	}
 
 	rdb, err := infraredis.New(&cfg.Redis)

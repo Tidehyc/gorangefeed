@@ -135,7 +135,7 @@ func (r *favoriteRepository) DeleteFolder(ctx context.Context, userID, folderID 
 
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var m FavoriteModel
-		if err := tx.Where("id = ?", folderID).First(&m).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", folderID).First(&m).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return domainasset.ErrFolderNotFound
 			}

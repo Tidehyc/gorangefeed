@@ -22,9 +22,23 @@ const (
 	BitrateLevelLow    = "low"    // 480p / 360p
 )
 
+// Input validation bounds for client QoS telemetry events.
+const (
+	MaxEventsPerBatch    = 100
+	MaxFirstFrameMs      = 300_000    // 5 minutes
+	MaxStutterCount      = 1_000      // per single playback event
+	MaxStutterDurationMs = 3_600_000  // 1 hour
+	MaxPlayDurationMs    = 86_400_000 // 24 hours
+	MaxVideoDurationMs   = 86_400_000 // 24 hours
+	MaxErrorCodeLength   = 64
+)
+
 var (
-	ErrInvalidVideoID = errors.New("video_id must be greater than 0")
-	ErrNegativeValue  = errors.New("duration and count metrics cannot be negative")
+	ErrInvalidVideoID  = errors.New("video_id must be greater than 0")
+	ErrNegativeValue   = errors.New("duration and count metrics cannot be negative")
+	ErrValueOutOfRange = errors.New("playback metric value exceeds allowed upper bound")
+	ErrTooManyEvents   = errors.New("too many playback events in batch")
+	ErrEmptyEvents     = errors.New("events slice cannot be empty")
 )
 
 // PlaybackConfig models cloud-side guidance for client playback & preload strategy.
@@ -76,6 +90,14 @@ func (e *PlaybackQualityEvent) Validate() error {
 	}
 	if e.FirstFrameMs < 0 || e.StutterCount < 0 || e.StutterDurationMs < 0 || e.PlayDurationMs < 0 || e.VideoDurationMs < 0 {
 		return ErrNegativeValue
+	}
+	if e.FirstFrameMs > MaxFirstFrameMs ||
+		e.StutterCount > MaxStutterCount ||
+		e.StutterDurationMs > MaxStutterDurationMs ||
+		e.PlayDurationMs > MaxPlayDurationMs ||
+		e.VideoDurationMs > MaxVideoDurationMs ||
+		len(e.ErrorCode) > MaxErrorCodeLength {
+		return ErrValueOutOfRange
 	}
 	e.NetworkType = NormalizeNetworkType(e.NetworkType)
 	if e.ReportedAt.IsZero() {

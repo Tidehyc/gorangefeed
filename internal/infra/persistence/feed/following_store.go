@@ -100,6 +100,56 @@ func (s *followingStore) GetAuthorOutboxVideoIDs(ctx context.Context, authorID i
 	return s.getZSetVideoIDs(ctx, key, cursor, limit)
 }
 
+func (s *followingStore) BatchGetAuthorOutboxVideoIDs(ctx context.Context, authorIDs []int64, cursor int64, limit int) (map[int64][]int64, error) {
+	res := make(map[int64][]int64, len(authorIDs))
+	if len(authorIDs) == 0 {
+		return res, nil
+	}
+	if limit <= 0 {
+		limit = 10
+	}
+
+	maxScore := "+inf"
+	if cursor > 0 {
+		maxScore = fmt.Sprintf("(%d", cursor)
+	}
+
+	pipe := s.rdb.Pipeline()
+	cmds := make(map[int64]*redis.StringSliceCmd, len(authorIDs))
+	for _, aid := range authorIDs {
+		if aid <= 0 {
+			continue
+		}
+		key := fmt.Sprintf(keyFollowingAuthorOutbox, aid)
+		cmds[aid] = pipe.ZRevRangeByScore(ctx, key, &redis.ZRangeBy{
+			Max:    maxScore,
+			Min:    "-inf",
+			Offset: 0,
+			Count:  int64(limit),
+		})
+	}
+
+	if _, err := pipe.Exec(ctx); err != nil && err != redis.Nil {
+		return nil, fmt.Errorf("failed to pipeline query author outboxes: %w", err)
+	}
+
+	for aid, cmd := range cmds {
+		vals, err := cmd.Result()
+		if err != nil && err != redis.Nil {
+			return nil, fmt.Errorf("failed to read outbox result for author %d: %w", aid, err)
+		}
+		ids := make([]int64, 0, len(vals))
+		for _, v := range vals {
+			if id, parseErr := strconv.ParseInt(v, 10, 64); parseErr == nil {
+				ids = append(ids, id)
+			}
+		}
+		res[aid] = ids
+	}
+
+	return res, nil
+}
+
 func (s *followingStore) getZSetVideoIDs(ctx context.Context, key string, cursor int64, limit int) ([]int64, error) {
 	if limit <= 0 {
 		limit = 10

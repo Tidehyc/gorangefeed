@@ -3,6 +3,7 @@ package feed_test
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 
 // MockTimelineRepo implements domainfeed.TimelineRepository
 type mockTimelineRepo struct {
+	mu       sync.RWMutex
 	floor    int64
 	videoIDs []int64
 	appendFn func(id int64) error
@@ -20,13 +22,19 @@ type mockTimelineRepo struct {
 }
 
 func (m *mockTimelineRepo) GetFloor(ctx context.Context) (int64, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
 	return m.floor, nil
 }
 func (m *mockTimelineRepo) SetFloor(ctx context.Context, floor int64) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	m.floor = floor
 	return nil
 }
 func (m *mockTimelineRepo) Append(ctx context.Context, videoID int64) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	if m.appendFn != nil {
 		return m.appendFn(videoID)
 	}
@@ -40,6 +48,8 @@ func (m *mockTimelineRepo) Remove(ctx context.Context, videoID int64) error {
 	return nil
 }
 func (m *mockTimelineRepo) Trim(ctx context.Context, floor int64) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	if m.trimFn != nil {
 		return m.trimFn(floor)
 	}
@@ -47,6 +57,8 @@ func (m *mockTimelineRepo) Trim(ctx context.Context, floor int64) error {
 	return nil
 }
 func (m *mockTimelineRepo) ListByCursor(ctx context.Context, cursor int64, limit int) ([]int64, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
 	if m.listErr != nil {
 		return nil, m.listErr
 	}
@@ -62,6 +74,8 @@ func (m *mockTimelineRepo) ListByCursor(ctx context.Context, cursor int64, limit
 	return res, nil
 }
 func (m *mockTimelineRepo) Rebuild(ctx context.Context, videoIDs []int64, floor int64) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	m.videoIDs = videoIDs
 	m.floor = floor
 	return nil
@@ -69,14 +83,19 @@ func (m *mockTimelineRepo) Rebuild(ctx context.Context, videoIDs []int64, floor 
 
 // MockPageCache implements domainfeed.PageCacheRepository
 type mockPageCache struct {
+	mu    sync.RWMutex
 	pages map[string]*domainfeed.CachedPage
 }
 
 func (m *mockPageCache) GetPage(ctx context.Context, key string) (*domainfeed.CachedPage, bool, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
 	p, ok := m.pages[key]
 	return p, ok, nil
 }
 func (m *mockPageCache) SetPage(ctx context.Context, key string, page *domainfeed.CachedPage, ttl time.Duration) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	if m.pages == nil {
 		m.pages = make(map[string]*domainfeed.CachedPage)
 	}
@@ -84,16 +103,21 @@ func (m *mockPageCache) SetPage(ctx context.Context, key string, page *domainfee
 	return nil
 }
 func (m *mockPageCache) DeletePage(ctx context.Context, key string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	delete(m.pages, key)
 	return nil
 }
 
 // MockCardCache implements domainfeed.CardCacheRepository
 type mockCardCache struct {
+	mu    sync.RWMutex
 	cards map[int64]*domainfeed.FeedCard
 }
 
 func (m *mockCardCache) GetCards(ctx context.Context, videoIDs []int64) (map[int64]*domainfeed.FeedCard, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
 	res := make(map[int64]*domainfeed.FeedCard)
 	for _, id := range videoIDs {
 		if c, ok := m.cards[id]; ok {
@@ -103,6 +127,8 @@ func (m *mockCardCache) GetCards(ctx context.Context, videoIDs []int64) (map[int
 	return res, nil
 }
 func (m *mockCardCache) SetCards(ctx context.Context, cards []*domainfeed.FeedCard, ttl time.Duration) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	if m.cards == nil {
 		m.cards = make(map[int64]*domainfeed.FeedCard)
 	}
@@ -114,11 +140,14 @@ func (m *mockCardCache) SetCards(ctx context.Context, cards []*domainfeed.FeedCa
 
 // MockStatCache implements domainfeed.StatCacheRepository
 type mockStatCache struct {
+	mu              sync.RWMutex
 	stats           map[int64]*domainfeed.FeedStat
 	invalidatedStat []int64
 }
 
 func (m *mockStatCache) GetStats(ctx context.Context, videoIDs []int64) (map[int64]*domainfeed.FeedStat, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
 	res := make(map[int64]*domainfeed.FeedStat)
 	for _, id := range videoIDs {
 		if s, ok := m.stats[id]; ok {
@@ -128,6 +157,8 @@ func (m *mockStatCache) GetStats(ctx context.Context, videoIDs []int64) (map[int
 	return res, nil
 }
 func (m *mockStatCache) SetStats(ctx context.Context, stats []*domainfeed.FeedStat, ttl time.Duration) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	if m.stats == nil {
 		m.stats = make(map[int64]*domainfeed.FeedStat)
 	}
@@ -137,6 +168,8 @@ func (m *mockStatCache) SetStats(ctx context.Context, stats []*domainfeed.FeedSt
 	return nil
 }
 func (m *mockStatCache) InvalidateStat(ctx context.Context, videoID int64) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	m.invalidatedStat = append(m.invalidatedStat, videoID)
 	delete(m.stats, videoID)
 	return nil
@@ -144,10 +177,13 @@ func (m *mockStatCache) InvalidateStat(ctx context.Context, videoID int64) error
 
 // MockExposureRepo implements domainfeed.ExposureRepository
 type mockExposureRepo struct {
+	mu        sync.RWMutex
 	exposures map[int64][]int64
 }
 
 func (m *mockExposureRepo) RecordExposures(ctx context.Context, viewerID int64, videoIDs []int64) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	if m.exposures == nil {
 		m.exposures = make(map[int64][]int64)
 	}
@@ -155,6 +191,8 @@ func (m *mockExposureRepo) RecordExposures(ctx context.Context, viewerID int64, 
 	return nil
 }
 func (m *mockExposureRepo) IsExposed(ctx context.Context, viewerID int64, videoID int64) (bool, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
 	for _, id := range m.exposures[viewerID] {
 		if id == videoID {
 			return true, nil
@@ -164,6 +202,8 @@ func (m *mockExposureRepo) IsExposed(ctx context.Context, viewerID int64, videoI
 }
 
 func (m *mockExposureRepo) FilterExposed(ctx context.Context, viewerID int64, videoIDs []int64) ([]int64, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
 	if viewerID <= 0 || len(videoIDs) == 0 {
 		return videoIDs, nil
 	}
@@ -183,6 +223,7 @@ func (m *mockExposureRepo) FilterExposed(ctx context.Context, viewerID int64, vi
 
 // MockDBRepo implements domainfeed.FeedDBRepository
 type mockDBRepo struct {
+	mu         sync.RWMutex
 	coldCards  []*domainfeed.FeedCard
 	coldStats  []*domainfeed.FeedStat
 	cardsMap   map[int64]*domainfeed.FeedCard
@@ -195,6 +236,8 @@ type mockDBRepo struct {
 
 
 func (m *mockDBRepo) ListColdVideos(ctx context.Context, cursor int64, limit int) ([]*domainfeed.FeedCard, []*domainfeed.FeedStat, int64, bool, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
 	resCards := make([]*domainfeed.FeedCard, 0)
 	resStats := make([]*domainfeed.FeedStat, 0)
 	for i, c := range m.coldCards {
@@ -214,6 +257,8 @@ func (m *mockDBRepo) ListColdVideos(ctx context.Context, cursor int64, limit int
 	return resCards, resStats, nextCursor, hasMore, nil
 }
 func (m *mockDBRepo) GetCardsByIDs(ctx context.Context, videoIDs []int64) (map[int64]*domainfeed.FeedCard, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
 	res := make(map[int64]*domainfeed.FeedCard)
 	for _, id := range videoIDs {
 		if c, ok := m.cardsMap[id]; ok {
@@ -223,6 +268,8 @@ func (m *mockDBRepo) GetCardsByIDs(ctx context.Context, videoIDs []int64) (map[i
 	return res, nil
 }
 func (m *mockDBRepo) GetStatsByIDs(ctx context.Context, videoIDs []int64) (map[int64]*domainfeed.FeedStat, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
 	res := make(map[int64]*domainfeed.FeedStat)
 	for _, id := range videoIDs {
 		if s, ok := m.statsMap[id]; ok {
@@ -232,6 +279,8 @@ func (m *mockDBRepo) GetStatsByIDs(ctx context.Context, videoIDs []int64) (map[i
 	return res, nil
 }
 func (m *mockDBRepo) GetVideosStatusByIDs(ctx context.Context, videoIDs []int64) (map[int64]int8, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
 	res := make(map[int64]int8)
 	for _, id := range videoIDs {
 		if st, ok := m.statusMap[id]; ok {
@@ -243,9 +292,13 @@ func (m *mockDBRepo) GetVideosStatusByIDs(ctx context.Context, videoIDs []int64)
 	return res, nil
 }
 func (m *mockDBRepo) CalculateFloor(ctx context.Context, duration time.Duration) (int64, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
 	return m.floor, nil
 }
 func (m *mockDBRepo) IncrViewCount(ctx context.Context, videoID int64) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	if m.viewCounts == nil {
 		m.viewCounts = make(map[int64]int64)
 	}
@@ -253,6 +306,8 @@ func (m *mockDBRepo) IncrViewCount(ctx context.Context, videoID int64) error {
 	return nil
 }
 func (m *mockDBRepo) ListLikeRankVideos(ctx context.Context, cursorLikeCount, cursorVideoID int64, limit int) ([]*domainfeed.LikeRankVideo, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
 	if len(m.likeVideos) == 0 {
 		return nil, nil
 	}

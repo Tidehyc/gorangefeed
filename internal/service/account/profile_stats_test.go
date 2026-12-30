@@ -38,6 +38,7 @@ func setupServiceWithStats(provider domainaccount.ProfileStatsProvider) Service 
 }
 
 func TestService_GetProfileStats_ReturnsProviderNumbers(t *testing.T) {
+	t.Parallel()
 	provider := &stubProfileStatsProvider{stats: domainaccount.ProfileStats{
 		FollowingCount: 12,
 		FollowerCount:  34,
@@ -60,6 +61,7 @@ func TestService_GetProfileStats_ReturnsProviderNumbers(t *testing.T) {
 }
 
 func TestService_GetProfileStats_ProviderErrorDegradesToZero(t *testing.T) {
+	t.Parallel()
 	// A profile page must still render when the stats read model is down: zeroes are a worse
 	// number, not a broken page.
 	svc := setupServiceWithStats(&stubProfileStatsProvider{err: errors.New("db down")})
@@ -74,6 +76,7 @@ func TestService_GetProfileStats_ProviderErrorDegradesToZero(t *testing.T) {
 }
 
 func TestService_GetProfileStats_WithoutProviderReturnsZero(t *testing.T) {
+	t.Parallel()
 	svc := setupServiceWithStats(nil)
 
 	got, err := svc.GetProfileStats(context.Background(), 42)

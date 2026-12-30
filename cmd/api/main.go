@@ -254,6 +254,7 @@ func main() {
 		CheckRabbitMQ: func() error {
 			return rabbitmq.Ping(mqConn)
 		},
+		TrustedProxies: cfg.Server.TrustedProxies,
 	})
 
 	// Mount media static route and domain routes

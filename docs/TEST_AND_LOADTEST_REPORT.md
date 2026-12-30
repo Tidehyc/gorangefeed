@@ -1,6 +1,10 @@
 # GOrangeFeed 测试与端到端压测实测报告
 
 > 本报告记录了在本地完整基础设施栈（Docker Compose：MySQL 8.0 / Redis 7.0 / RabbitMQ 3 / Prometheus）下的**单元测试覆盖率**、**黑盒 E2E 全链路测试**以及 **HTTP 端到端压测**实测结果，用于与 Service 层微基准报告（`docs/BENCHMARK_REPORT.md`）互为补充，统一简历与面试口径。
+>
+> **口径约束加注（2026-12-30）**：
+> - 第二、三节（单测覆盖率 `71.4%`、12 套 `test/e2e/`）经核查代码与命令真实存在，**口径成立**。
+> - 第四、六、七节全部 HTTP 压测数据对应的**压测客户端脚本从未入库**（经仓库与 `git log --all` 核查），无法从源码审计 QPS 分母是否含 drain、P95/P99 分位数算法、预热剔除以及是否校验业务 JSON `error == null`。按 Little's Law 复核，32 并发下 `QPS × AvgLatency` 落在 `27.7 ~ 31.94`，内部基本自洽；但两组数据均为**同机混部**，不代表隔离部署上限，正式对外基线**建议补交压测脚本入库并重测**。
 
 ---
 
@@ -47,7 +51,9 @@ go test -count=1 ./test/e2e/
 
 ---
 
-## 四、HTTP 端到端压测数据
+## 四、HTTP 端到端压测数据（同机混部，脚本未入库）
+
+> **加注**：本节 HTTP 压测客户端脚本未入库；每场景仅持续 **5 秒**（`recommend` 仅 253 请求，P99 统计置信度低），且 API / MySQL / Redis / RabbitMQ / Prometheus / 压测端**同机混部**在 4 核机器上。数据仅作本地开发期量级参考，**待补交脚本并在隔离环境重测**。
 
 ### 4.1 压测方式
 - **被测服务**：`go build -o bin/api ./cmd/api` 后启动本地 `bin/api`（监听 `:8080`，`/readyz` 探针确认 MySQL / Redis / RabbitMQ 就绪）。
@@ -68,14 +74,14 @@ go test -count=1 ./test/e2e/
 
 1. **正确性与稳定性过关**：
    - 全量真库单测 + 12 套 E2E 全部绿灯，32 并发 HTTP 压测下 **0 报错（100% 2xx）**，说明连接池、Singleflight 缓存保护、JWT 鉴权与多级缓存链路在并发下稳定可靠。
-2. **Service 微基准与 HTTP 端到端差异的合理性**：
-   - `docs/BENCHMARK_REPORT.md` 中的 `1.31~16.59 ms/op` 是 Service 层隔离基准；而 HTTP 端到端在 **4 核同机混部（API + MySQL + Redis + RabbitMQ + Prometheus + 压测客户端）** 且开启 `info` 级别逐请求 `AccessLog` 的条件下，增加了 Gin 路由、软鉴权、JSON 序列化、TCP 往返与 CPU 争抢，因此 32 并发下全局流为 **215.8 QPS（P99 242ms）**。
+2. **Service 微基准与 HTTP 端到端差异说明**：
+   - `docs/BENCHMARK_REPORT.md` 中的 `1.31~16.59 ms/op` 是 `b.RunParallel` 模式下 Service 层吞吐倒数（`1/QPS`，4 并发 / 50 视频 / 缺 Tag 与 Favorite 水化），既非单次均值更非 P99；而 HTTP 端到端在 **4 核同机混部（API + MySQL + Redis + RabbitMQ + Prometheus + 压测客户端）** 且开启 `info` 级别逐请求 `AccessLog` 的条件下，增加了 Gin 路由、软鉴权、JSON 序列化、TCP 往返与 CPU 争抢，因此 32 并发下全局流为 **215.8 QPS（P99 242ms，5s 短窗口）**。
 3. **可继续优化的性能热点**：
-   - **热榜与推荐流延迟偏高**：`feed/hot`（86.8 QPS）每次请求触发 Redis 分钟桶 `ZUNIONSTORE` 计算；`feed/recommend`（47.3 QPS）执行多路召回与作者打散，且同机 4 核下 DB/Redis 往返放大了尾延迟。后续可通过热榜短 TTL 结果缓存（如 3~5s）与压测时调高日志级别（`warn`）进一步提升吞吐。
+   - **热榜与推荐流延迟偏高**：关于热榜是否每次执行 `ZUNIONSTORE` 的根因修正，见 7.2 节（`MergeWindow` 实际已有 2 分钟按分钟对齐快照缓存，真实开销在每请求多次 Redis 往返排队与水化查询）；`feed/recommend`（47.3 QPS）执行多路召回与作者打散，且同机 4 核下 DB/Redis 往返放大了尾延迟。
 
 ---
 
-## 六、R7000 复测（宿舍机，2026-12-07）
+## 六、R7000 复测（宿舍机，2026-12-07；同机混部，脚本未入库）
 
 同一套压测方法搬到宿舍机重跑，与第四节 laptop 数据严格可比，并追加一轮并发扫描找饱和点。
 
@@ -110,7 +116,7 @@ go test -count=1 ./test/e2e/
 ### 6.4 结论
 
 1. **游客全局流是上限最高的路径**：128 并发下 3,385.9 QPS、P99 98.67ms；登录态因动态水化多轮查询，峰值约为游客的一半。
-2. **热榜是唯一随并发上升而吞吐下降的场景**：64 并发峰值 1,922.0 QPS 后回落，256 并发 P99 452.11ms。根因即第五节已点名的每次请求触发 Redis `ZUNIONSTORE` 分钟桶合并，高并发下在 Redis 单线程排队；加 3~5s 短 TTL 结果缓存是明确的下一步优化。
+2. **热榜是唯一随并发上升而吞吐下降的场景**：64 并发峰值 1,922.0 QPS 后回落，256 并发 P99 452.11ms。（注：7.2 节复盘已纠正此处的初步归因——`MergeWindow` 实际已有 2 分钟按分钟对齐快照缓存，并非每次请求都执行 `ZUNIONSTORE`，真实瓶颈是每次请求的多次 Redis 往返在单线程排队及水化查询。）
 3. **推荐流瓶颈在往返次数**：QPS 随并发持续上升至 996.4，但 P99 同步涨到 389.62ms，多路召回的 DB / Redis 往返是主要成本。
 
 ---
@@ -155,11 +161,24 @@ go test -count=1 ./test/e2e/
 | feed/hot 热榜 | 3,080.3 / 39.10ms | **3,631.8 / 46.10ms** |
 | feed/recommend 推荐 | 736.3 / 158.61ms | **978.1 / 103.14ms** |
 
-数据量放大 8,000 倍后吞吐不降反升（时间线 ZSet 与卡片缓存命中更稳定，含噪声成分）：读路径与数据规模基本解耦。
+数据量放大 8,000 倍后吞吐不降反升（含噪声成分）。
 
-**深分页**：全局流游标从第 1 页（cursor=0）到约第 9,950 页（cursor=512），单请求 P50 稳定在 17.5~17.9ms，无深分页退化。`EXPLAIN` 确认 `idx_status_id (status, id DESC)` 与 `idx_author_status_id (author_id, status, id DESC)` 均命中（`range` + `Using index`），无全表扫描。
+> **强加注（缓存命中与冷/热区口径修正，2026-12-30）**：本节数据**不能**解释为「10 万视频冷区高并发读不退化」，原因如下：
+> 1. 并发压测**仅请求第 1 页（`cursor=0`）**，几乎 100% 命中 L1 页缓存 / 热榜 3s 进程内缓存；
+> 2. `cmd/seedbig/main.go` 仅给最后 **2,000 条**视频灌入了热榜分钟桶，并非 10 万条全参与热榜聚合；
+> 3. `cmd/seedbig/main.go` 将全部 10 万条视频的发布时间都放在 **72 小时内**并全量 `ZADD` 到 Redis `timeline:global`（且 `publish_seq` 全为 `NULL`），因此所谓 `cursor=512` 的「深分页」**仍在热区 Redis ZSet 内，并非 MySQL 72h 外冷区回源**；
+> 4. 深分页测试仅在**单并发**下执行。
+>
+> 真实 72h 外 MySQL 冷区高并发翻页表现：**待重测**（需构造跨 72h 数据并填充连续 `publish_seq`）。
 
-### 7.4 多 UID 并发点赞（写路径）
+**深分页（热区 Redis 单并发）**：全局流游标从第 1 页（cursor=0）到约第 9,950 页（cursor=512），单请求 P50 稳定在 17.5~17.9ms（注：因上述 `seedbig` 造数逻辑，此结果仅反映 Redis 热区 ZSet + 单并发场景）。`EXPLAIN` 确认 `idx_status_id (status, id DESC)` 与 `idx_author_status_id (author_id, status, id DESC)` 均命中（`range` + `Using index`），无全表扫描。
+
+### 7.4 多 UID 并发点赞（写路径，脚本未入库，待重测）
+
+> **加注（2026-12-30）**：因压测脚本未入库，以下关键变量无法从代码复核：**待补交脚本后重测**。
+> - 1,000 个用户是否重复点赞同一 `(uid, vid)`（若重复则 `RowsAffected == 0`，跳过计数更新与 outbox 写入）；
+> - 目标是单个热点视频还是分散到 10 万条视频；
+> - 压测期间是否同时运行了 `bin/worker` 消费 outbox。
 
 1,000 个用户轮换点赞（避开单用户 30/min 限流，理论上限 500 QPS；token 本地签发，批量登录会先撞同 IP 登录限流 10/min），10 万视频表：
 

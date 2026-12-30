@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"strconv"
 	"strings"
@@ -34,10 +35,17 @@ type AppConfig struct {
 	LogFormat string `yaml:"log_format"` // text, json
 }
 
+const (
+	defaultJWTAccessSecret  = "gorangefeed_access_default_secret_key"
+	defaultJWTRefreshSecret = "gorangefeed_refresh_default_secret_key"
+	minProdJWTSecretLen     = 32
+)
+
 type ServerConfig struct {
-	Port         int           `yaml:"port"`
-	ReadTimeout  time.Duration `yaml:"read_timeout"`
-	WriteTimeout time.Duration `yaml:"write_timeout"`
+	Port           int           `yaml:"port"`
+	ReadTimeout    time.Duration `yaml:"read_timeout"`
+	WriteTimeout   time.Duration `yaml:"write_timeout"`
+	TrustedProxies []string      `yaml:"trusted_proxies"`
 }
 
 type MySQLConfig struct {
@@ -149,8 +157,8 @@ func Load(filePath string) (*Config, error) {
 			VHost: "/",
 		},
 		JWT: JWTConfig{
-			AccessSecret:  "gorangefeed_access_default_secret_key",
-			RefreshSecret: "gorangefeed_refresh_default_secret_key",
+			AccessSecret:  defaultJWTAccessSecret,
+			RefreshSecret: defaultJWTRefreshSecret,
 			AccessTTL:     2 * time.Hour,
 			RefreshTTL:    7 * 24 * time.Hour,
 		},
@@ -192,6 +200,16 @@ func applyEnvOverrides(cfg *Config) {
 		if p, err := strconv.Atoi(val); err == nil {
 			cfg.Server.Port = p
 		}
+	}
+	if val := os.Getenv("SERVER_TRUSTED_PROXIES"); val != "" {
+		parts := strings.Split(val, ",")
+		proxies := make([]string, 0, len(parts))
+		for _, p := range parts {
+			if trimmed := strings.TrimSpace(p); trimmed != "" {
+				proxies = append(proxies, trimmed)
+			}
+		}
+		cfg.Server.TrustedProxies = proxies
 	}
 	if val := os.Getenv("WORKER_METRICS_PORT"); val != "" {
 		if p, err := strconv.Atoi(val); err == nil {
@@ -302,6 +320,13 @@ func Validate(cfg *Config) error {
 	if cfg.Server.Port <= 0 || cfg.Server.Port > 65535 {
 		return fmt.Errorf("invalid server.port: %d (must be between 1 and 65535)", cfg.Server.Port)
 	}
+	for _, proxy := range cfg.Server.TrustedProxies {
+		if net.ParseIP(proxy) == nil {
+			if _, _, err := net.ParseCIDR(proxy); err != nil {
+				return fmt.Errorf("invalid server.trusted_proxies entry %q (expected IP or CIDR)", proxy)
+			}
+		}
+	}
 
 	// Worker validation
 	if cfg.Worker.MetricsPort <= 0 || cfg.Worker.MetricsPort > 65535 {
@@ -357,6 +382,31 @@ func Validate(cfg *Config) error {
 	}
 	if cfg.RabbitMQ.Port <= 0 || cfg.RabbitMQ.Port > 65535 {
 		return fmt.Errorf("invalid rabbitmq.port: %d (must be between 1 and 65535)", cfg.RabbitMQ.Port)
+	}
+
+	// JWT validation
+	if cfg.JWT.AccessSecret == "" {
+		return errors.New("jwt.access_secret is required")
+	}
+	if cfg.JWT.RefreshSecret == "" {
+		return errors.New("jwt.refresh_secret is required")
+	}
+	if cfg.JWT.AccessSecret == cfg.JWT.RefreshSecret {
+		return errors.New("jwt.access_secret and jwt.refresh_secret must differ")
+	}
+	if cfg.JWT.AccessTTL <= 0 {
+		return errors.New("jwt.access_ttl must be positive")
+	}
+	if cfg.JWT.RefreshTTL <= 0 {
+		return errors.New("jwt.refresh_ttl must be positive")
+	}
+	if env == "production" {
+		if cfg.JWT.AccessSecret == defaultJWTAccessSecret || cfg.JWT.RefreshSecret == defaultJWTRefreshSecret {
+			return errors.New("jwt secrets must not use default values in production")
+		}
+		if len(cfg.JWT.AccessSecret) < minProdJWTSecretLen || len(cfg.JWT.RefreshSecret) < minProdJWTSecretLen {
+			return fmt.Errorf("jwt secrets must be at least %d bytes in production", minProdJWTSecretLen)
+		}
 	}
 
 	return nil

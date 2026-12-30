@@ -19,7 +19,16 @@ import (
 	"github.com/Tidehyc/gorangefeed/internal/infra/storage"
 	serviceaccount "github.com/Tidehyc/gorangefeed/internal/service/account"
 	"github.com/gin-gonic/gin"
+	"golang.org/x/crypto/bcrypt"
 )
+
+func TestMain(m *testing.M) {
+	gin.SetMode(gin.TestMode)
+	restore := domainaccount.SetBcryptCostForTesting(bcrypt.MinCost)
+	code := m.Run()
+	restore()
+	os.Exit(code)
+}
 
 type mockRepository struct {
 	usersByID       map[int64]*domainaccount.User
@@ -204,7 +213,6 @@ func setupTestHandler(t *testing.T) (*Handler, serviceaccount.Service, *jwt.Toke
 }
 
 func setupTestEngine(h *Handler, jwtMgr *jwt.TokenManager) *gin.Engine {
-	gin.SetMode(gin.TestMode)
 	r := gin.New()
 
 	authGroup := r.Group("/api/v1/auth")
@@ -229,6 +237,7 @@ func setupTestEngine(h *Handler, jwtMgr *jwt.TokenManager) *gin.Engine {
 }
 
 func TestHandler_RegisterAndLoginFlow(t *testing.T) {
+	t.Parallel()
 	h, _, jwtMgr, _, tempDir := setupTestHandler(t)
 	defer os.RemoveAll(tempDir)
 
@@ -358,6 +367,7 @@ func TestHandler_RegisterAndLoginFlow(t *testing.T) {
 }
 
 func TestHandler_UploadAvatar(t *testing.T) {
+	t.Parallel()
 	h, svc, jwtMgr, _, tempDir := setupTestHandler(t)
 	defer os.RemoveAll(tempDir)
 

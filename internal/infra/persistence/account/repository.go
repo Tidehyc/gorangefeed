@@ -54,6 +54,14 @@ func (r *gormRepository) FindByUsername(ctx context.Context, username string) (*
 	return &user, nil
 }
 
+func (r *gormRepository) userExists(ctx context.Context, id int64) (bool, error) {
+	var count int64
+	if err := r.db.WithContext(ctx).Model(&domainaccount.User{}).Where("id = ?", id).Count(&count).Error; err != nil {
+		return false, err
+	}
+	return count > 0, nil
+}
+
 func (r *gormRepository) UpdateProfile(ctx context.Context, id int64, nickname, bio string) error {
 	res := r.db.WithContext(ctx).Model(&domainaccount.User{}).Where("id = ?", id).Updates(map[string]interface{}{
 		"nickname": nickname,
@@ -63,7 +71,13 @@ func (r *gormRepository) UpdateProfile(ctx context.Context, id int64, nickname, 
 		return fmt.Errorf("update profile error: %w", res.Error)
 	}
 	if res.RowsAffected == 0 {
-		return domainaccount.ErrUserNotFound
+		exists, err := r.userExists(ctx, id)
+		if err != nil {
+			return fmt.Errorf("verify user existence after profile update error: %w", err)
+		}
+		if !exists {
+			return domainaccount.ErrUserNotFound
+		}
 	}
 	return nil
 }
@@ -74,7 +88,13 @@ func (r *gormRepository) UpdateAvatar(ctx context.Context, id int64, avatarURL s
 		return fmt.Errorf("update avatar error: %w", res.Error)
 	}
 	if res.RowsAffected == 0 {
-		return domainaccount.ErrUserNotFound
+		exists, err := r.userExists(ctx, id)
+		if err != nil {
+			return fmt.Errorf("verify user existence after avatar update error: %w", err)
+		}
+		if !exists {
+			return domainaccount.ErrUserNotFound
+		}
 	}
 	return nil
 }
@@ -85,7 +105,13 @@ func (r *gormRepository) UpdateStatus(ctx context.Context, id int64, status doma
 		return fmt.Errorf("update status error: %w", res.Error)
 	}
 	if res.RowsAffected == 0 {
-		return domainaccount.ErrUserNotFound
+		exists, err := r.userExists(ctx, id)
+		if err != nil {
+			return fmt.Errorf("verify user existence after status update error: %w", err)
+		}
+		if !exists {
+			return domainaccount.ErrUserNotFound
+		}
 	}
 	return nil
 }

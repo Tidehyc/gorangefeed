@@ -44,8 +44,15 @@ func TestAudit_UploadChunk_EnforcesMaxBytesReader(t *testing.T) {
 		},
 	}
 	h := httpupload.NewHandler(svc)
+	wantDefault := int64(domainupload.MaxFileSize) + (1 << 20)
+	if got := h.MaxChunkBodyBytes(); got != wantDefault {
+		t.Fatalf("expected default MaxChunkBodyBytes=%d, got %d", wantDefault, got)
+	}
 
-	reader := &countingErrorReader{remaining: int64(domainupload.MaxFileSize) + (10 << 20)}
+	const testLimit = int64(1 << 20)
+	h.WithMaxChunkBodyBytes(testLimit)
+
+	reader := &countingErrorReader{remaining: testLimit + (1 << 20)}
 	var capturedMaxBytes bool
 
 	r := gin.New()
@@ -63,7 +70,7 @@ func TestAudit_UploadChunk_EnforcesMaxBytesReader(t *testing.T) {
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
 
-	maxAllowed := int64(domainupload.MaxFileSize) + (2 << 20)
+	maxAllowed := testLimit + (64 << 10)
 	if reader.readTotal > maxAllowed {
 		t.Fatalf("UploadChunk read %d bytes without MaxBytesReader cap (maxAllowed=%d)", reader.readTotal, maxAllowed)
 	}

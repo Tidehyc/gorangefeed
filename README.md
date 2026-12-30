@@ -212,6 +212,9 @@ Feed 读接口大多为软鉴权（游客可访问，带 token 时注入 `is_lik
    * 按 UID 计：点赞/评论/关注各 30 次/分钟，一组一个桶；限流器挂在鉴权之后（否则退化成按 IP）。
 6. **迁移脚本不可变性**：
    * `migrations/` 历史已合并脚本严禁更改或删除，仅支持新增版本递增脚本；`bash scripts/check_migrations.sh` 校验。
+7. **生产部署配置（反代与 JWT）**：
+   * **可信代理默认不信任任何代理**（`SetTrustedProxies(nil)`）：未配置时忽略 `X-Forwarded-For`，`ClientIP` 取直连对端地址。服务部署在反向代理之后时必须配置 `SERVER_TRUSTED_PROXIES`（逗号分隔的代理 IP/CIDR，或 `configs/config.yaml` 的 `server.trusted_proxies`），否则按 IP 计的登录/注册限流会把全部用户算进代理 IP 的同一个桶、上线即全员互相挤占额度；直连公网（无反代）时不要配置，以免伪造 `X-Forwarded-For` 绕过 IP 限流。按 UID 计的写路径限流不受此项影响。
+   * **`APP_ENV=production` 时 JWT 密钥为启动硬要求**：`JWT_ACCESS_SECRET` 与 `JWT_REFRESH_SECRET` 必须显式设置、互不相同、各自至少 32 字节，且不得使用内置默认值，否则配置校验失败、服务拒绝启动。
 
 ---
 
@@ -224,7 +227,8 @@ Feed 读接口大多为软鉴权（游客可访问，带 token 时注入 `is_lik
 | [`docs/DESIGN.md`](docs/DESIGN.md) | 详细设计：表结构、缓存键、异步链路 |
 | [`docs/ARCHITECTURE_DECISIONS.md`](docs/ARCHITECTURE_DECISIONS.md) | 分模块架构决策与同类项目对比 |
 | [`docs/PROGRESS.md`](docs/PROGRESS.md) | 里程碑进度（M0~M10 完成，M11~M13 规划中） |
-| [`docs/BENCHMARK_REPORT.md`](docs/BENCHMARK_REPORT.md) | 压测数据与瓶颈分析 |
+| [`docs/BENCHMARK_REPORT.md`](docs/BENCHMARK_REPORT.md) | Service 层隔离微基准与口径说明（非生产 P99 压测） |
+| [`docs/TEST_AND_LOADTEST_REPORT.md`](docs/TEST_AND_LOADTEST_REPORT.md) | 单测覆盖率、E2E 与同机混部 HTTP 压测实测记录（含口径约束） |
 | [`docs/FIX_TODO.md`](docs/FIX_TODO.md) | 缺陷清单、修复实录与遗留取舍 |
 | [`scripts/README.md`](scripts/README.md) | 运维脚本说明 |
 

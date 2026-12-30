@@ -2,7 +2,6 @@ package playback
 
 import (
 	"context"
-	"errors"
 
 	domainplayback "github.com/Tidehyc/gorangefeed/internal/domain/playback"
 )
@@ -77,7 +76,10 @@ func (s *playbackService) GetPlaybackConfig(ctx context.Context, rawNetworkType 
 // ReportQualityEvents aggregates client telemetry into Prometheus QoS monitoring metrics.
 func (s *playbackService) ReportQualityEvents(ctx context.Context, userID int64, events []*domainplayback.PlaybackQualityEvent) (int, error) {
 	if len(events) == 0 {
-		return 0, errors.New("events slice cannot be empty")
+		return 0, domainplayback.ErrEmptyEvents
+	}
+	if len(events) > domainplayback.MaxEventsPerBatch {
+		return 0, domainplayback.ErrTooManyEvents
 	}
 
 	processed := 0

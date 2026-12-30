@@ -3,6 +3,7 @@ package feed_test
 import (
 	"context"
 	"fmt"
+	"net"
 	"os"
 	"testing"
 	"time"
@@ -33,6 +34,13 @@ func setupTestRedis(t *testing.T) (*goredis.Client, func()) {
 	if err != nil {
 		t.Skipf("skipping redis test: config load failed (%v)", err)
 		return nil, nil
+	}
+
+	if conn, err := net.DialTimeout("tcp", cfg.Redis.Addr(), 150*time.Millisecond); err != nil {
+		t.Skipf("skipping redis test: Redis port %s unreachable (%v)", cfg.Redis.Addr(), err)
+		return nil, nil
+	} else {
+		_ = conn.Close()
 	}
 
 	rdb, err := redis.New(&cfg.Redis)

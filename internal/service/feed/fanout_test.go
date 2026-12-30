@@ -49,6 +49,15 @@ func (m *mockRelationRepoForFanout) GetStats(ctx context.Context, userID int64) 
 	}
 	return &domainrelation.RelationStats{UserID: userID}, nil
 }
+func (m *mockRelationRepoForFanout) BatchGetStats(ctx context.Context, userIDs []int64) (map[int64]*domainrelation.RelationStats, error) {
+	res := make(map[int64]*domainrelation.RelationStats, len(userIDs))
+	for _, uid := range userIDs {
+		if s, ok := m.statsMap[uid]; ok {
+			res[uid] = s
+		}
+	}
+	return res, nil
+}
 
 type mockFollowingRepoForFanout struct {
 	mu           sync.Mutex
@@ -104,6 +113,16 @@ func (m *mockFollowingRepoForFanout) GetAuthorOutboxVideoIDs(ctx context.Context
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.authorZSets[authorID], nil
+}
+
+func (m *mockFollowingRepoForFanout) BatchGetAuthorOutboxVideoIDs(ctx context.Context, authorIDs []int64, cursor int64, limit int) (map[int64][]int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	res := make(map[int64][]int64, len(authorIDs))
+	for _, aid := range authorIDs {
+		res[aid] = m.authorZSets[aid]
+	}
+	return res, nil
 }
 
 func (m *mockFollowingRepoForFanout) CheckInboxExists(ctx context.Context, userID int64) (bool, error) {

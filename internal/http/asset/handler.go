@@ -3,6 +3,7 @@ package asset
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -108,7 +109,8 @@ func (h *Handler) FavoriteVideo(c *gin.Context) {
 
 	var req FavoriteVideoRequest
 	if err := c.ShouldBindJSON(&req); err != nil && !errors.Is(err, context.Canceled) && c.Request.ContentLength > 0 {
-		response.Fail(c, response.ErrInvalidParam("Invalid request payload: "+err.Error()))
+		slog.Debug("invalid favorite video request payload", "error", err)
+		response.Fail(c, response.ErrInvalidParam("Invalid request payload"))
 		return
 	}
 
@@ -187,7 +189,8 @@ func (h *Handler) CreateFolder(c *gin.Context) {
 
 	var req CreateFolderRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.Fail(c, response.ErrInvalidParam("Invalid request payload: "+err.Error()))
+		slog.Debug("invalid request payload", "error", err)
+		response.Fail(c, response.ErrInvalidParam("Invalid request payload"))
 		return
 	}
 
@@ -284,7 +287,8 @@ func (h *Handler) RecordHistory(c *gin.Context) {
 
 	var req RecordProgressRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.Fail(c, response.ErrInvalidParam("Invalid request payload: "+err.Error()))
+		slog.Debug("invalid request payload", "error", err)
+		response.Fail(c, response.ErrInvalidParam("Invalid request payload"))
 		return
 	}
 
@@ -321,7 +325,8 @@ func (h *Handler) RecordWatchProgress(c *gin.Context) {
 		DurationMs     int `json:"duration_ms"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.Fail(c, response.ErrInvalidParam("Invalid request payload: "+err.Error()))
+		slog.Debug("invalid request payload", "error", err)
+		response.Fail(c, response.ErrInvalidParam("Invalid request payload"))
 		return
 	}
 
@@ -452,6 +457,7 @@ func (h *Handler) mapError(err error) *response.AppError {
 		return response.ErrInvalidParam(err.Error())
 
 	default:
-		return response.ErrInternal(err.Error())
+		slog.Error("asset handler internal error", "error", err)
+		return response.ErrInternal("Internal server error")
 	}
 }

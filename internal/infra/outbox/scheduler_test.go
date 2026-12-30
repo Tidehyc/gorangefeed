@@ -58,37 +58,45 @@ func (m *mockOutboxRepo) ReclaimExpiredLeases(ctx context.Context) (int64, error
 	return m.reclaimCount, nil
 }
 
-func (m *mockOutboxRepo) MarkSent(ctx context.Context, eventID string) error {
+func (m *mockOutboxRepo) MarkSent(ctx context.Context, eventID string, leaseToken string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.sentIDs = append(m.sentIDs, eventID)
 	for _, e := range m.events {
 		if e.EventID == eventID {
+			if e.LeaseToken != nil && *e.LeaseToken != leaseToken {
+				return domainoutbox.ErrLeaseLost
+			}
 			e.Status = domainoutbox.StatusSent
+			m.sentIDs = append(m.sentIDs, eventID)
+			return nil
 		}
 	}
-	return nil
+	return domainoutbox.ErrLeaseLost
 }
 
-func (m *mockOutboxRepo) MarkFailedWithBackoff(ctx context.Context, eventID string, nextRetry time.Time, lastErr string, dead bool) error {
+func (m *mockOutboxRepo) MarkFailedWithBackoff(ctx context.Context, eventID string, leaseToken string, nextRetry time.Time, lastErr string, dead bool) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.failedCalls = append(m.failedCalls, failedCall{
-		eventID:   eventID,
-		nextRetry: nextRetry,
-		lastError: lastErr,
-		dead:      dead,
-	})
 	for _, e := range m.events {
 		if e.EventID == eventID {
+			if e.LeaseToken != nil && *e.LeaseToken != leaseToken {
+				return domainoutbox.ErrLeaseLost
+			}
+			m.failedCalls = append(m.failedCalls, failedCall{
+				eventID:   eventID,
+				nextRetry: nextRetry,
+				lastError: lastErr,
+				dead:      dead,
+			})
 			if dead {
 				e.Status = domainoutbox.StatusDead
 			} else {
 				e.Status = domainoutbox.StatusPending
 			}
+			return nil
 		}
 	}
-	return nil
+	return domainoutbox.ErrLeaseLost
 }
 
 func (m *mockOutboxRepo) CountByStatus(ctx context.Context, status domainoutbox.Status) (int64, error) {

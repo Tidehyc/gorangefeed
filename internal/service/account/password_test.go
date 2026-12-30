@@ -55,6 +55,7 @@ func assertAppCode(t *testing.T, err error, want string) {
 }
 
 func TestService_ChangePassword(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	svc, _, store, _ := setupServiceWithHider()
 
@@ -105,6 +106,7 @@ func TestService_ChangePassword(t *testing.T) {
 }
 
 func TestService_ChangePassword_UnknownUser(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	svc, _, _, _ := setupServiceWithHider()
 
@@ -113,6 +115,7 @@ func TestService_ChangePassword_UnknownUser(t *testing.T) {
 }
 
 func TestService_DeleteAccount(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	svc, repo, store, hider := setupServiceWithHider()
 

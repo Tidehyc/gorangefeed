@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -163,7 +164,8 @@ func (h *Handler) CreateComment(c *gin.Context) {
 
 	var req CreateCommentRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.Fail(c, response.ErrInvalidParam("Invalid request body: "+err.Error()))
+		slog.Debug("invalid create comment request body", "error", err)
+		response.Fail(c, response.ErrInvalidParam("Invalid request body"))
 		return
 	}
 
@@ -368,6 +370,7 @@ func mapInteractionError(err error) error {
 		errors.Is(err, domaininteraction.ErrInvalidVideoID):
 		return response.ErrInvalidParam(err.Error())
 	default:
-		return response.ErrInternal(err.Error())
+		slog.Error("interaction handler internal error", "error", err)
+		return response.ErrInternal("Internal server error")
 	}
 }

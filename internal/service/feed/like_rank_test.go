@@ -92,6 +92,9 @@ func (m *mockRelationRepoForFeed) ListFollowerIDs(ctx context.Context, userID in
 func (m *mockRelationRepoForFeed) GetStats(ctx context.Context, userID int64) (*domainrelation.RelationStats, error) {
 	return &domainrelation.RelationStats{UserID: userID}, nil
 }
+func (m *mockRelationRepoForFeed) BatchGetStats(ctx context.Context, userIDs []int64) (map[int64]*domainrelation.RelationStats, error) {
+	return make(map[int64]*domainrelation.RelationStats, len(userIDs)), nil
+}
 
 type mockLikeRankDB struct {
 	likeRankVideos []*domainfeed.LikeRankVideo

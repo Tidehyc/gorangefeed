@@ -2,6 +2,7 @@ package video
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -53,7 +54,8 @@ func (h *Handler) UploadVideo(c *gin.Context) {
 
 	file, err := c.FormFile("file")
 	if err != nil {
-		response.Fail(c, response.ErrInvalidParam("Missing or invalid video file: "+err.Error()))
+		slog.Debug("missing or invalid video file", "error", err)
+		response.Fail(c, response.ErrInvalidParam("Missing or invalid video file"))
 		return
 	}
 
@@ -82,7 +84,8 @@ func (h *Handler) UploadCover(c *gin.Context) {
 
 	file, err := c.FormFile("file")
 	if err != nil {
-		response.Fail(c, response.ErrInvalidParam("Missing or invalid cover file: "+err.Error()))
+		slog.Debug("missing or invalid cover file", "error", err)
+		response.Fail(c, response.ErrInvalidParam("Missing or invalid cover file"))
 		return
 	}
 
@@ -108,7 +111,8 @@ func (h *Handler) Publish(c *gin.Context) {
 
 	var req PublishVideoRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.Fail(c, response.ErrInvalidParam("Invalid request body: "+err.Error()))
+		slog.Debug("invalid publish video request body", "error", err)
+		response.Fail(c, response.ErrInvalidParam("Invalid request body"))
 		return
 	}
 

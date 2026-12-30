@@ -78,6 +78,7 @@ type service struct {
 	tagTimeline     domainfeed.TagTimelineRepository
 	favoriteChecker domainfeed.FavoriteChecker
 	sfGroup         singleflight.Group
+	prewarmInFlight sync.Map
 	hotCacheMu      sync.Mutex
 	hotCache        map[string]hotCacheEntry
 }
@@ -434,13 +435,19 @@ func (s *service) ListFollowingFeed(ctx context.Context, viewerID int64, cursor 
 		}, nil
 	}
 
-	// 2. Partition followed authors into normal authors and Big V authors (followers >= 5000)
+	// 2. Partition followed authors into normal authors and Big V authors (followers >= 5000) in one batch query.
+	// Degrade on storage errors instead of failing the whole page: without stats every
+	// author is treated as a normal author and served via the inbox/DB path below.
+	statsMap, err := s.relationRepo.BatchGetStats(ctx, vloggerIDs)
+	if err != nil {
+		slog.Warn("failed to batch get followed author stats, treating all authors as normal", "error", err, "viewer_id", viewerID)
+		statsMap = nil
+	}
+
 	var normalAuthors []int64
 	var bigVAuthors []int64
-
 	for _, aid := range vloggerIDs {
-		stats, err := s.relationRepo.GetStats(ctx, aid)
-		if err == nil && stats != nil && stats.FollowerCount >= BigVThreshold {
+		if stats := statsMap[aid]; stats != nil && stats.FollowerCount >= BigVThreshold {
 			bigVAuthors = append(bigVAuthors, aid)
 		} else {
 			normalAuthors = append(normalAuthors, aid)
@@ -451,10 +458,15 @@ func (s *service) ListFollowingFeed(ctx context.Context, viewerID int64, cursor 
 	candidateMap := make(map[int64]struct{})
 	fetchLimit := limit + 1
 
-	// 3a. Read from followed Big V authors' Outbox ZSets
-	for _, bigVAid := range bigVAuthors {
-		outboxIDs, err := s.followingRepo.GetAuthorOutboxVideoIDs(ctx, bigVAid, cursor, fetchLimit)
-		if err == nil {
+	// 3a. Read from followed Big V authors' Outbox ZSets via a single Redis pipeline.
+	if len(bigVAuthors) > 0 {
+		outboxMap, err := s.followingRepo.BatchGetAuthorOutboxVideoIDs(ctx, bigVAuthors, cursor, fetchLimit)
+		if err != nil {
+			// Degrade: skip Big V candidates for this page rather than failing it.
+			slog.Warn("failed to batch query big V author outboxes, skipping big V candidates", "error", err, "viewer_id", viewerID)
+			outboxMap = nil
+		}
+		for _, outboxIDs := range outboxMap {
 			for _, id := range outboxIDs {
 				candidateMap[id] = struct{}{}
 			}
@@ -463,31 +475,46 @@ func (s *service) ListFollowingFeed(ctx context.Context, viewerID int64, cursor 
 
 	// 3b. Read normal authors' videos from viewer's Inbox ZSet or fallback to DB
 	if len(normalAuthors) > 0 {
-		inboxExists, _ := s.followingRepo.CheckInboxExists(ctx, viewerID)
+		inboxExists, err := s.followingRepo.CheckInboxExists(ctx, viewerID)
+		if err != nil {
+			// Degrade: treat the inbox as missing and fall back to the DB query below.
+			slog.Warn("failed to check following inbox existence, falling back to DB", "error", err, "viewer_id", viewerID)
+			inboxExists = false
+		}
 		if inboxExists {
 			inboxIDs, err := s.followingRepo.GetInboxVideoIDs(ctx, viewerID, cursor, fetchLimit)
-			if err == nil {
-				for _, id := range inboxIDs {
-					candidateMap[id] = struct{}{}
-				}
+			if err != nil {
+				// Degrade: serve whatever other sources gathered instead of failing.
+				slog.Warn("failed to query following inbox video IDs, skipping inbox candidates", "error", err, "viewer_id", viewerID)
+				inboxIDs = nil
+			}
+			for _, id := range inboxIDs {
+				candidateMap[id] = struct{}{}
 			}
 		} else {
 			// Cold start / Redis eviction: Fallback to MySQL query
 			dbIDs, err := s.followingRepo.ListFollowingVideosFromDB(ctx, normalAuthors, cursor, fetchLimit)
-			if err == nil {
-				for _, id := range dbIDs {
-					candidateMap[id] = struct{}{}
-				}
+			if err != nil {
+				// Degrade: serve whatever other sources gathered instead of failing.
+				slog.Warn("failed to query following videos from DB, skipping DB candidates", "error", err, "viewer_id", viewerID)
+				dbIDs = nil
 			}
-			// Trigger asynchronous inbox pre-warming
-			go func(vID int64, nAuthors []int64) {
-				bgCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-				defer cancel()
-				recentIDs, err := s.followingRepo.ListFollowingVideosFromDB(bgCtx, nAuthors, 0, 100)
-				if err == nil && len(recentIDs) > 0 {
-					_ = s.followingRepo.PrewarmInbox(bgCtx, vID, recentIDs, 800)
-				}
-			}(viewerID, normalAuthors)
+			for _, id := range dbIDs {
+				candidateMap[id] = struct{}{}
+			}
+			// Deduplicate concurrent asynchronous inbox pre-warming per viewer.
+			if _, loaded := s.prewarmInFlight.LoadOrStore(viewerID, struct{}{}); !loaded {
+				authorsCopy := append([]int64(nil), normalAuthors...)
+				go func(vID int64, nAuthors []int64) {
+					defer s.prewarmInFlight.Delete(vID)
+					bgCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+					defer cancel()
+					recentIDs, err := s.followingRepo.ListFollowingVideosFromDB(bgCtx, nAuthors, 0, 100)
+					if err == nil && len(recentIDs) > 0 {
+						_ = s.followingRepo.PrewarmInbox(bgCtx, vID, recentIDs, 800)
+					}
+				}(viewerID, authorsCopy)
+			}
 		}
 	}
 

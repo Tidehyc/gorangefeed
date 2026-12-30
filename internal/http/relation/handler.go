@@ -3,6 +3,7 @@ package relation
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"strconv"
 
 	domainrelation "github.com/Tidehyc/gorangefeed/internal/domain/relation"
@@ -212,6 +213,7 @@ func mapRelationError(err error) error {
 	case errors.Is(err, domainrelation.ErrTargetUserNotFound):
 		return response.ErrNotFound("Target user not found")
 	default:
-		return response.ErrInternal(err.Error())
+		slog.Error("relation handler internal error", "error", err)
+		return response.ErrInternal("Internal server error")
 	}
 }

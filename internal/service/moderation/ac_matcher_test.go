@@ -60,6 +60,27 @@ func TestACMatcher_CustomWordsAndOverlaps(t *testing.T) {
 	}
 }
 
+func TestACMatcher_BuildIdempotentAndCaseInsensitive(t *testing.T) {
+	m := &ACMatcher{root: newACNode()}
+	m.AddWord("he", 20)
+	m.AddWord("she", 30)
+	m.AddWord("加v信", 40)
+	m.Build()
+	m.Build() // second Build must remain idempotent
+
+	res := m.Match("USHERS 加V信")
+	if len(res.MatchedWords) != 3 {
+		t.Fatalf("expected 3 unique matches, got %v", res.MatchedWords)
+	}
+	if res.RiskScore != 40 {
+		t.Fatalf("expected max risk score 40, got %d", res.RiskScore)
+	}
+	// Verify child pattern slice did not duplicate across repeated Build calls.
+	if got := len(m.root.children['s'].children['h'].children['e'].patterns); got != 2 {
+		t.Fatalf("expected 2 patterns on 'she' after double Build, got %d", got)
+	}
+}
+
 func BenchmarkACMatcher_Match(b *testing.B) {
 	matcher := NewACMatcher()
 	// Add 5000 synthetic patterns
@@ -69,6 +90,20 @@ func BenchmarkACMatcher_Match(b *testing.B) {
 	matcher.Build()
 
 	sampleText := "这是一个测试文本，里面包含一些正常内容，比如科技、数码、美食与旅行，偶尔夹带一个 sensitive_word_1234 和 兼职刷单。"
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		_ = matcher.Match(sampleText)
+	}
+}
+
+func BenchmarkACMatcher_MatchClean(b *testing.B) {
+	matcher := NewACMatcher()
+	for i := 0; i < 5000; i++ {
+		matcher.AddWord(fmt.Sprintf("sensitive_word_%d", i), 50)
+	}
+	matcher.Build()
+
+	sampleText := "Today is a great day to explore science, technology, cooking recipes, and travel vlogs with friends in English and 中文内容。"
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		_ = matcher.Match(sampleText)

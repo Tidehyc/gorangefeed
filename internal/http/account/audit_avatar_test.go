@@ -36,7 +36,7 @@ func (r *auditOversizedReader) Read(p []byte) (int, error) {
 // TestAudit_UploadAvatar_EnforcesMaxBytesReader verifies that UploadAvatar wraps the request body
 // with http.MaxBytesReader instead of allowing unbounded multipart streaming.
 func TestAudit_UploadAvatar_EnforcesMaxBytesReader(t *testing.T) {
-	gin.SetMode(gin.TestMode)
+	t.Parallel()
 	avatarStore, err := storage.NewAvatarStorage(t.TempDir())
 	if err != nil {
 		t.Fatalf("NewAvatarStorage: %v", err)

@@ -3,6 +3,7 @@ package creator
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -434,6 +435,7 @@ func (h *Handler) mapError(err error) error {
 		errors.Is(err, domaincreator.ErrInvalidCursor):
 		return response.ErrInvalidParam(err.Error())
 	default:
-		return response.ErrInternal(err.Error())
+		slog.Error("creator handler internal error", "error", err)
+		return response.ErrInternal("Internal server error")
 	}
 }

@@ -175,10 +175,32 @@ func (s *ChunkStorage) MergeChunks(uploadID string, totalChunks int, authorID in
 		return "", 0, domainupload.ErrCorruptedMergedFile
 	}
 
-	// Clean up temporary chunks directory
-	_ = os.RemoveAll(tmpDir)
-
+	// Caller (service.Complete) cleans up tmpDir only after the DB commits Completed so a
+	// transient DB failure can roll back and retry from intact chunks.
 	return relURL, totalWritten, nil
+}
+
+// RemoveMergedFile removes a previously merged MP4 artifact identified by its /media/videos/ URL.
+// It rejects paths outside the videos subdirectory to prevent arbitrary deletion.
+func (s *ChunkStorage) RemoveMergedFile(playURL string) error {
+	const prefix = "/media/videos/"
+	if !strings.HasPrefix(playURL, prefix) {
+		return fmt.Errorf("invalid merged video url: %q", playURL)
+	}
+	rel := strings.TrimPrefix(playURL, prefix)
+	cleanRel := filepath.Clean(filepath.FromSlash(rel))
+	if cleanRel == "." || cleanRel == ".." || filepath.IsAbs(cleanRel) || strings.HasPrefix(cleanRel, ".."+string(filepath.Separator)) {
+		return fmt.Errorf("invalid merged video path: %q", playURL)
+	}
+	videosRoot := filepath.Join(s.baseDir, "videos")
+	fullPath := filepath.Join(videosRoot, cleanRel)
+	if !strings.HasPrefix(fullPath, videosRoot+string(filepath.Separator)) {
+		return fmt.Errorf("merged video path escapes storage root: %q", playURL)
+	}
+	if err := os.Remove(fullPath); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return nil
 }
 
 // CleanSession removes the temporary directory and all constituent chunks for uploadID.

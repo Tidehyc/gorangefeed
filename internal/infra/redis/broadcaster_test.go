@@ -2,6 +2,7 @@ package redis_test
 
 import (
 	"context"
+	"net"
 	"os"
 	"testing"
 	"time"
@@ -33,6 +34,13 @@ func setupTestRedisClient(t *testing.T) *redis.Client {
 	if err != nil {
 		t.Skipf("skipping redis broadcaster test: config load failed (%v)", err)
 		return nil
+	}
+
+	if conn, err := net.DialTimeout("tcp", cfg.Redis.Addr(), 150*time.Millisecond); err != nil {
+		t.Skipf("skipping redis broadcaster test: Redis port %s unreachable (%v)", cfg.Redis.Addr(), err)
+		return nil
+	} else {
+		_ = conn.Close()
 	}
 
 	rdb, err := infraredis.New(&cfg.Redis)

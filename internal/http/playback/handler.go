@@ -2,6 +2,9 @@ package playback
 
 import (
 	"context"
+	"errors"
+	"log/slog"
+	"net/http"
 	"time"
 
 	domainplayback "github.com/Tidehyc/gorangefeed/internal/domain/playback"
@@ -9,6 +12,9 @@ import (
 	"github.com/Tidehyc/gorangefeed/internal/infra/response"
 	"github.com/gin-gonic/gin"
 )
+
+// MaxReportBodyBytes bounds the raw JSON payload size accepted by POST /api/v1/playback/events.
+const MaxReportBodyBytes = 1 << 20
 
 // Service defines application contracts for playback configuration and QoS aggregation.
 type Service interface {
@@ -53,9 +59,15 @@ func (h *Handler) GetConfig(c *gin.Context) {
 
 // ReportEvents handles POST /api/v1/playback/events.
 func (h *Handler) ReportEvents(c *gin.Context) {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, MaxReportBodyBytes)
+
 	var req ReportEventsRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		response.Fail(c, response.ErrInvalidParam("invalid playback events payload"))
+		return
+	}
+	if len(req.Events) > domainplayback.MaxEventsPerBatch {
+		response.Fail(c, response.ErrInvalidParam("too many playback events in batch"))
 		return
 	}
 
@@ -89,7 +101,16 @@ func (h *Handler) ReportEvents(c *gin.Context) {
 
 	processed, err := h.svc.ReportQualityEvents(c.Request.Context(), userID, events)
 	if err != nil {
-		response.Fail(c, response.ErrInvalidParam(err.Error()))
+		if errors.Is(err, domainplayback.ErrEmptyEvents) ||
+			errors.Is(err, domainplayback.ErrTooManyEvents) ||
+			errors.Is(err, domainplayback.ErrInvalidVideoID) ||
+			errors.Is(err, domainplayback.ErrNegativeValue) ||
+			errors.Is(err, domainplayback.ErrValueOutOfRange) {
+			response.Fail(c, response.ErrInvalidParam(err.Error()))
+			return
+		}
+		slog.Error("failed to report playback quality events", "error", err)
+		response.Fail(c, response.ErrInternal("Internal server error"))
 		return
 	}
 

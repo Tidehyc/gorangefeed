@@ -3,13 +3,22 @@ package account
 import (
 	"context"
 	"fmt"
+	"os"
 	"testing"
 	"time"
 
 	domainaccount "github.com/Tidehyc/gorangefeed/internal/domain/account"
 	"github.com/Tidehyc/gorangefeed/internal/infra/config"
 	"github.com/Tidehyc/gorangefeed/internal/infra/jwt"
+	"golang.org/x/crypto/bcrypt"
 )
+
+func TestMain(m *testing.M) {
+	restore := domainaccount.SetBcryptCostForTesting(bcrypt.MinCost)
+	code := m.Run()
+	restore()
+	os.Exit(code)
+}
 
 type mockRepository struct {
 	usersByID       map[int64]*domainaccount.User
@@ -191,6 +200,7 @@ func setupTestService() (Service, *mockRepository, *mockTokenStore) {
 }
 
 func TestService_RegisterAndLogin(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	svc, _, _ := setupTestService()
 
@@ -242,6 +252,7 @@ func TestService_RegisterAndLogin(t *testing.T) {
 }
 
 func TestService_RefreshTokenRotationAndReplay(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	svc, _, _ := setupTestService()
 
@@ -280,6 +291,7 @@ func TestService_RefreshTokenRotationAndReplay(t *testing.T) {
 }
 
 func TestService_Logout(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	svc, _, store := setupTestService()
 
@@ -321,6 +333,7 @@ func TestService_Logout(t *testing.T) {
 }
 
 func TestService_Profile(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	svc, _, _ := setupTestService()
 

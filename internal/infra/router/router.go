@@ -2,6 +2,7 @@ package router
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -13,16 +14,25 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
-// DependencyChecks holds probe functions for external dependencies.
+// DependencyChecks holds probe functions for external dependencies and router proxy settings.
 type DependencyChecks struct {
-	CheckMySQL    func(ctx context.Context) error
-	CheckRedis    func(ctx context.Context) error
-	CheckRabbitMQ func() error
+	CheckMySQL     func(ctx context.Context) error
+	CheckRedis     func(ctx context.Context) error
+	CheckRabbitMQ  func() error
+	TrustedProxies []string
 }
 
 // NewRouter constructs and configures the Gin engine with probes, metrics and standard middlewares.
 func NewRouter(deps DependencyChecks) *gin.Engine {
 	r := gin.New()
+	if len(deps.TrustedProxies) > 0 {
+		if err := r.SetTrustedProxies(deps.TrustedProxies); err != nil {
+			slog.Error("invalid trusted proxies configured, falling back to trusting none", "error", err)
+			_ = r.SetTrustedProxies(nil)
+		}
+	} else {
+		_ = r.SetTrustedProxies(nil)
+	}
 	r.Use(gin.Recovery())
 	r.Use(middleware.RequestID())
 	r.Use(middleware.AccessLog(nil))
@@ -46,7 +56,8 @@ func NewRouter(deps DependencyChecks) *gin.Engine {
 		if deps.CheckMySQL != nil {
 			if err := deps.CheckMySQL(ctx); err != nil {
 				isReady = false
-				results["mysql"] = err.Error()
+				slog.Warn("readiness check failed", "component", "mysql", "error", err)
+				results["mysql"] = "unavailable"
 			} else {
 				results["mysql"] = "ok"
 			}
@@ -55,7 +66,8 @@ func NewRouter(deps DependencyChecks) *gin.Engine {
 		if deps.CheckRedis != nil {
 			if err := deps.CheckRedis(ctx); err != nil {
 				isReady = false
-				results["redis"] = err.Error()
+				slog.Warn("readiness check failed", "component", "redis", "error", err)
+				results["redis"] = "unavailable"
 			} else {
 				results["redis"] = "ok"
 			}
@@ -64,7 +76,8 @@ func NewRouter(deps DependencyChecks) *gin.Engine {
 		if deps.CheckRabbitMQ != nil {
 			if err := deps.CheckRabbitMQ(); err != nil {
 				isReady = false
-				results["rabbitmq"] = err.Error()
+				slog.Warn("readiness check failed", "component", "rabbitmq", "error", err)
+				results["rabbitmq"] = "unavailable"
 			} else {
 				results["rabbitmq"] = "ok"
 			}
@@ -124,8 +137,8 @@ func MountMediaRoutes(r *gin.Engine, mediaDir string) {
 //   - webDir/dist/index.html exists → the React build output (web/dist) is the document root;
 //   - otherwise webDir itself is used, which is what the pre-M14 static demo shipped.
 //
-// /web keeps serving the raw directory so the archived M10 page stays reachable at
-// /web/legacy/index.html. Everything else falls through to the SPA history fallback below.
+// /web/legacy keeps serving only the archived M10 page when present; the web/ source root itself
+// is intentionally never exposed. Everything else falls through to the SPA history fallback below.
 func MountWebRoutes(r *gin.Engine, webDir string) {
 	if webDir == "" {
 		webDir = "web"
@@ -137,7 +150,10 @@ func MountWebRoutes(r *gin.Engine, webDir string) {
 	}
 	indexFile := filepath.Join(documentRoot, "index.html")
 
-	r.Static("/web", webDir)
+	legacyDir := filepath.Join(webDir, "legacy")
+	if info, err := os.Stat(legacyDir); err == nil && info.IsDir() {
+		r.Static("/web/legacy", legacyDir)
+	}
 	r.StaticFile("/", indexFile)
 	if info, err := os.Stat(filepath.Join(documentRoot, "assets")); err == nil && info.IsDir() {
 		r.Static("/assets", filepath.Join(documentRoot, "assets"))
@@ -159,8 +175,12 @@ func MountWebRoutes(r *gin.Engine, webDir string) {
 				return
 			}
 		}
+		if strings.HasPrefix(path, "/web/") {
+			c.Status(http.StatusNotFound)
+			return
+		}
 		switch path {
-		case "/api", "/healthz", "/readyz", "/metrics":
+		case "/api", "/web", "/healthz", "/readyz", "/metrics":
 			c.Status(http.StatusNotFound)
 			return
 		}

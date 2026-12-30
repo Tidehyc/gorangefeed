@@ -3,6 +3,7 @@ package redis_test
 import (
 	"context"
 	"fmt"
+	"net"
 	"os"
 	"sync"
 	"testing"
@@ -29,6 +30,13 @@ func TestSequenceGenerator_MonotonicAndConcurrency(t *testing.T) {
 	if err != nil {
 		t.Skipf("skipping redis sequence test: config load failed (%v)", err)
 		return
+	}
+
+	if conn, err := net.DialTimeout("tcp", cfg.Redis.Addr(), 150*time.Millisecond); err != nil {
+		t.Skipf("skipping redis sequence test: Redis port %s unreachable (%v)", cfg.Redis.Addr(), err)
+		return
+	} else {
+		_ = conn.Close()
 	}
 
 	rdb, err := infraredis.New(&cfg.Redis)

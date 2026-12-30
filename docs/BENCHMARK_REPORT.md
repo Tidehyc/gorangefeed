@@ -1,86 +1,88 @@
-# GOrangeFeed 高并发性能基准压测与 QoS 体验监控分析报告
+# GOrangeFeed 微基准测试报告（口径修订版）
 
-## 一、压测背景与目标
-
-GOrangeFeed 在完成 M1（账号与鉴权）、M2（视频发布与分块上传）、M3（全局与关注时间线）、M4（社交互动与高并发点赞行锁拆分）、M4.5（实时滑动热榜与个性化推荐流）、M5（系统通知与跨实例分布式 SSE）及 M6（自适应播放体验与 QoS 监控）后，针对生产级真实高并发场景构建了完备的原生 Go Benchmark 压测套件（`test/benchmark/`）。
-
-本报告系统评测系统在典型高并发读写链路下的吞吐量、时延、内存开销以及多级缓存与事务调度架构设计的达标情况。
+> [!WARNING]
+> **口径修订说明（2026-12-30）**：本报告记录的是 **`test/benchmark/` 下的 Service / Repo 层隔离微基准**（非 HTTP 全链路、非生产级 NFR 达标证明）。经 2026-12-27 深审核查，原报告存在将 `b.RunParallel` 的 `ns/op` 当作 P99、规模/并发度/桶数与代码不符、热榜命中快照缓存、引用不存在的 Playback benchmark 等失实表述，现已按代码事实修正，**未编造任何新实测数字**，需要重新建立分位数压测基线的项目均标注「**待重测**」。
 
 ---
 
-## 二、测试环境配置
+## 一、压测范围与代码核查前提
 
-| 软硬件维度 | 参数配置 |
-|---|---|
-| **操作系统** | Linux 6.6.137+ / x86_64 |
-| **CPU 处理器** | Intel(R) Core(TM) i5-8200Y CPU @ 1.30GHz (4 虚拟核心) |
-| **系统内存** | 16 GB RAM |
-| **Go 运行环境** | Go 1.23.8 linux/amd64 |
-| **MySQL 拓扑** | Docker 容器部署 MySQL 8.0 (端口 3307), InnoDB 存储引擎, 开启垂直分表 (`video_stats`) |
-| **Redis 拓扑** | Docker 容器部署 Redis 7.2 (端口 6380), 单机 Standalone (含 Pub/Sub, ZSet, String, Bitmap) |
-| **RabbitMQ 拓扑** | Docker 容器部署 RabbitMQ 3.12 (端口 5673) |
+1. **跳过 HTTP 链路**：`test/benchmark/benchmark_helper_test.go` 虽装配了 `gin.Engine`，但 6 个 benchmark **均未发起 HTTP 请求**，而是直调 Service / Repo，跳过了 TCP、Gin 路由、JSON 序列化、JWT 鉴权、AccessLog 与限流中间件。
+2. **依赖装配差异**：`benchmark_helper_test.go` 构造 `FeedSvc` 时**遗漏**了生产 `cmd/api/main.go` 挂载的 Tag 与 Favorite 水化依赖，因此读路径工作量低于生产真实链路。
+3. **无分位数统计**：全部 6 个基准均使用 Go 原生 `b.RunParallel`，全套件**零 P50/P95/P99 分位数统计代码**。
 
 ---
 
-## 三、基准测试场景与量化数据
+## 二、测试环境配置（历史记录）
 
-执行原生 Go Benchmark 并收集内存分配指标：
+> **环境版本与部署加注**：下表为原报告当时的记录（**早于后续重构**），其中 `Go 1.23.8 / Redis 7.2 / RabbitMQ 3.12` 与当前仓库 `go.mod`（`go 1.26.0`）及 `docker-compose.yml`（`redis:7.0-alpine`、`rabbitmq:3-management-alpine`）不符；且所有容器与压测进程均为**同机混部**。
+
+| 软硬件维度 | 原报告记录参数 | 当前仓库核对备注 |
+|---|---|---|
+| **操作系统** | Linux 6.6.137+ / x86_64 | 同机混部 |
+| **CPU 处理器** | Intel(R) Core(TM) i5-8200Y CPU @ 1.30GHz (4 虚拟核心) | `b.RunParallel` 未设 `SetParallelism`，实际默认并发 = **4** |
+| **系统内存** | 16 GB RAM | — |
+| **Go 运行环境** | 原报告写 Go 1.23.8 linux/amd64 | 当前 `go.mod` 为 `go 1.26.0` |
+| **MySQL 拓扑** | Docker 部署 MySQL 8.0 (端口 3307), InnoDB, 垂直分表 (`video_stats`) | 同机混部 |
+| **Redis 拓扑** | 原报告写 Redis 7.2 (端口 6380), 单机 Standalone | 当前 `docker-compose.yml` 为 `redis:7.0-alpine` |
+| **RabbitMQ 拓扑** | 原报告写 RabbitMQ 3.12 (端口 5673) | 当前 `docker-compose.yml` 为 `rabbitmq:3-management-alpine`（基准未实际发 MQ） |
+
+---
+
+## 三、基准测试场景与历史数据（修正口径）
+
+执行命令：
 ```bash
 go test -v -bench=. -benchmem -run=^$ ./test/benchmark/...
 ```
 
-### 3.1 核心读写链路 Benchmark 实测数据汇总表
+> **如何正确解读 `ns/op`**：Go `testing.B` 在 `b.RunParallel` 模式下输出的 `ns/op = 总墙钟时间 / 总操作数`，即 **`1 / QPS`（吞吐倒数）**。在 4 核机器默认 4 并发下，`ns/op` 大约等于单请求平均延迟的 **1/4**，既**不是**单请求平均延迟，更**不是 P99**。
 
-| 测试用例名称 | 业务场景描述 | 单次操作耗时 (ns/op) | 吞吐折算 (ms/op) | 单次内存分配 (B/op) | 堆内存分配次数 (allocs/op) | NFR 目标要求 | 达标判定 |
-|---|---|---|---|---|---|---|---|
-| `BenchmarkFeed_GlobalLatest_L1Hit_Parallel` | 全局最新流（L1 页面缓存纯 ID 骨架命中） | 1,308,329 ns/op | **1.31 ms** | 18,183 B/op | 199 allocs | P99 < 10ms | **PASS (达标)** |
-| `BenchmarkFeed_GlobalLatest_Hydrated_Parallel` | 全局最新流（登录用户动态水化 `is_liked`/`is_followed`） | 3,608,805 ns/op | **3.61 ms** | 36,512 B/op | 387 allocs | P99 < 30ms | **PASS (达标)** |
-| `BenchmarkFeed_HotWindow_Aggregation_Parallel` | 60 分钟滑动窗口热榜（ZUNIONSTORE + 快照翻页） | 2,608,414 ns/op | **2.61 ms** | 19,242 B/op | 243 allocs | P99 < 50ms | **PASS (达标)** |
-| `BenchmarkFeed_Recommend_MultiSourceRecall_Parallel` | 推荐流（多路召回 + 曝光去重 + 作者窗口打散） | 16,594,007 ns/op | **16.59 ms** | 236,303 B/op | 3,422 allocs | P99 < 80ms | **PASS (达标)** |
-| `BenchmarkInteraction_ConcurrentLikes_SameVideo_Parallel` | 热点单视频并发点赞（垂直分表行锁 + Outbox 事务落盘） | 13,680,756 ns/op | **13.68 ms** | 24,174 B/op | 298 allocs | P99 < 120ms | **PASS (达标)** |
-| `BenchmarkOutbox_ClaimLease_And_Dispatch_Parallel` | Outbox 事务消息抢占式分布式租约调度 (Batch 20) | 253,127,582 ns/op | **253.13 ms** (约 12.6ms/条) | 220,196 B/op | 2,654 allocs | Batch < 500ms | **PASS (达标)** |
+### 3.1 历史 `test/benchmark/` 原始输出与实际测试条件核对
+
+| 测试用例名称 | 实际代码条件（非原报告宣传口径） | 历史 `ns/op`（= 1/QPS） | 折算 `ms/op`（非延迟/非 P99） | 单次内存分配 (B/op) | 堆分配次数 (allocs/op) | 判定状态 |
+|---|---|---|---|---|---|---|
+| `BenchmarkFeed_GlobalLatest_L1Hit_Parallel` | 单作者 **50 条视频**（非 10,000）；默认 **4 并发**（非 1,000）；直调 Service 命中 L1；缺 Tag/Favorite 水化 | 1,308,329 ns/op | 1.31 ms/op | 18,183 B/op | 199 allocs | **待重测**（原误判 P99 < 10ms PASS） |
+| `BenchmarkFeed_GlobalLatest_Hydrated_Parallel` | 单作者 **50 条视频**；默认 **4 并发**；直调 Service；缺 Tag/Favorite 水化 | 3,608,805 ns/op | 3.61 ms/op | 36,512 B/op | 387 allocs | **待重测**（原误判 P99 < 30ms PASS） |
+| `BenchmarkFeed_HotWindow_Aggregation_Parallel` | **30 个分钟桶**（非 60）、**50 条视频**；默认 **4 并发**；`MergeWindow` 2 分钟快照缓存命中率约 99.9%，几乎未执行 `ZUNIONSTORE` | 2,608,414 ns/op | 2.61 ms/op | 19,242 B/op | 243 allocs | **待重测**（原误判 P99 < 50ms PASS） |
+| `BenchmarkFeed_Recommend_MultiSourceRecall_Parallel` | **50 条视频**；默认 **4 并发**；直调 Service；缺 Tag/Favorite 水化 | 16,594,007 ns/op | 16.59 ms/op | 236,303 B/op | 3,422 allocs | **待重测**（原误判 P99 < 80ms PASS） |
+| `BenchmarkInteraction_ConcurrentLikes_SameVideo_Parallel` | 默认 **4 并发**（非 300）；仅调 `LikeVideo`（从未调 `UnlikeVideo`，非交替赞/取消） | 13,680,756 ns/op | 13.68 ms/op | 24,174 B/op | 298 allocs | **待重测**（原误判 P99 < 120ms PASS） |
+| `BenchmarkOutbox_ClaimLease_And_Dispatch_Parallel` | 仅预置 **2,000 条**（100 批）、复用同 `workerToken`、`benchtime=1s` 下 `b.N` 仅约 4~5 次，样本极小且长跑会耗尽空转；**未实际发 RabbitMQ** | 253,127,582 ns/op | 253.13 ms/op（Batch 20） | 220,196 B/op | 2,654 allocs | **待重测**（样本极小，仅参考） |
 
 ---
 
-## 四、核心链路架构性能深度分析
+## 四、各链路架构说明与口径修正
 
-### 4.1 全局流多级缓存与动态水化机制（L1~L4 + Dynamic Hydration）
-- **L1 骨架共享极速响应**：
-  在 `BenchmarkFeed_GlobalLatest_L1Hit_Parallel` 中，单次请求仅耗时 **1.31 ms**。这得益于 M4-09 引入的架构优化——将全量静态公共视频数据（纯 ID 骨架）缓存在 L1 中，游客与所有登录用户共享同一个 Redis 缓存 Key 及 Singleflight 协程防击穿保护。
-- **无锁动态水化（Dynamic Hydration）**：
-  在 `BenchmarkFeed_GlobalLatest_Hydrated_Parallel` 中，带用户态的互动水化将时延控制在 **3.61 ms**。通过 L3 卡片与 L4 统计计数的多 Key 批量获取（MGET）以及 Redis/MySQL 维度的 `BatchIsLiked` 与 `BatchIsFollowed` 并行装配，彻底避免了“每个用户一套专属缓存”带来的 Redis 内存爆炸与缓存一致性维护噩梦。
+### 4.1 全局流多级缓存与动态水化（L1~L4）
+- **历史数据说明**：`1.31 ms/op`（游客 L1 命中）和 `3.61 ms/op`（登录态水化）均为 4 并发 Service 层吞吐倒数（对应单作者 50 条视频、缺少 Tag/Favorite 水化），**不能作为生产级 P99 指标引用**。
+- **架构机制事实**：L1 确实只存公共纯 ID 骨架，游客与登录用户共享 Key 并由 Singleflight 防击穿；动态水化通过 L3/L4 批量获取及 `BatchIsLiked`/`BatchIsFollowed` 装配。
 
 ### 4.2 滑动窗口热榜分钟桶与快照翻页
-- **ZUNIONSTORE 增量合并**：
-  在 `BenchmarkFeed_HotWindow_Aggregation_Parallel` 中，对最近 60 个分钟级 ZSet 桶进行聚合排序，耗时仅 **2.61 ms**。
-- **快照稳定性保障**：
-  基于 `as_of` 稳定时间快照与 `offset` 游标，彻底消除了用户下翻时新视频热度跃迁引起的“幽灵条目”或“重复跳变”。
+- **口径修正**：原报告称「对最近 60 个分钟桶执行 `ZUNIONSTORE` 聚合排序耗时 2.61 ms」与代码不符：
+  1. `feed_benchmark_test.go` 仅灌入 **30 个分钟桶**、50 条视频；
+  2. `hot_store.go` 的 `MergeWindow` 已有 2 分钟快照缓存，除首次外约 99.9% 的迭代**未执行 `ZUNIONSTORE`**；
+  3. `2.61 ms/op` 为 4 并发 `1/QPS`，并非单次聚合延迟。
+- 真实冷启动聚合与高并发快照读取成本**待重测**。
 
 ### 4.3 推荐流召回、去重与作者打散
-- **多路召回与曝光过滤**：
-  在 `BenchmarkFeed_Recommend_MultiSourceRecall_Parallel` 中，执行热榜路、最新路与随机探索路的三路召回，通过 Redis Set 进行毫秒级曝光差集剔除，并基于滑动窗口（默认间隔 3 篇）实现同作者作品的强制打散，全链路端到端耗时仅 **16.59 ms**，大幅优于 80ms 的行业通用 SLO 阈值。
+- **口径修正**：`16.59 ms/op` 为 50 条视频、4 并发、直调 Service（无 HTTP/无 Tag/无 Favorite）下的 `1/QPS`，不代表 10,000 视频或 80ms P99 SLO 达标，**待重测**。
 
-### 4.4 热点视频并发点赞与行锁拆分性能
-- **垂直拆表解除锁争用**：
-  在 `BenchmarkInteraction_ConcurrentLikes_SameVideo_Parallel` 中，4 个 Worker 协程高频竞争同一视频的点赞。由于将只读字段主表 `videos` 与高频计数表 `video_stats` 进行了垂直拆分，行锁排他更新被严格限制在轻量级的计数行上，未影响视频详情读取。
-- **Outbox 同事务原子写入**：
-  即使每次点赞均包含关系表插入、计数器自增和 Outbox 消息记录写入的三阶段事务，单次点赞平均耗时依然稳定在 **13.68 ms**，事务吞吐表现优异。
+### 4.4 热点视频并发点赞与行锁拆分
+- **口径修正**：`test/benchmark/interaction_benchmark_test.go` 未设 `b.SetParallelism`，在 4 核上实际仅 **4 并发**（非 `300 并发`），且循环内仅调用 `LikeVideo`（未调用 `UnlikeVideo`）。`13.68 ms/op` 为 `1/QPS`，不是单次 P99，**待重测**。
 
-### 4.5 播放 QoS 自适应网络决策与 Prometheus 监控
-- **端侧滑动预加载策略**：
-  在 `GET /api/v1/playback/config` 接口下，系统根据网络环境精准下发预加载参数（WiFi 下预加载 3 条、首帧缓冲 300ms；4G 下预加载 1 条、首帧缓冲 400ms；弱网下禁止预加载、首帧缓冲放宽至 800ms）。
-- **监控大盘零侵入**：
-  播放端 QoS 指标（首帧时延直方图、卡顿计数、完播事件）通过 Prometheus 异步累加，单次批量上报接口时延均在 **1~3 ms** 内完成。
+### 4.5 播放 QoS 配置与指标上报
+- **口径修正（无代码证据）**：原报告声称「单次批量上报接口时延均在 1~3 ms 内完成」。经核查，`test/benchmark/` 中**不存在任何 Playback Benchmark**，该数字无代码与实测证据，现已删除，**待补充基准测试**。
+- **已核实实现**：`GET /api/v1/playback/config` 按网络类型下发预加载与缓冲配置（WiFi 预加载 3 条/300ms；4G 1 条/400ms；弱网 0 条/800ms）；`POST /api/v1/playback/events` 累加 Prometheus 指标（本轮已补批量上限 100 条、请求体 1 MiB 与字段值上限校验）。
 
 ---
 
-## 五、结论与后续演进建议
+## 五、结论与重测前提
 
-本次压测结果证明：
-1. **所有非功能性性能指标（NFR）均达到或优于设计预期**；
-2. **多级缓存分层设计（L1~L4）成功解耦了读写热点**，缓存击穿、穿透与雪崩防御方案在并发环境下运行稳定；
-3. **Outbox 分布式事务与抢占式租约机制**具备高并发抗压能力，无死锁或状态悬挂发生。
+本套件证明了上述 6 条核心 Service / Repo 路径在本地小规模数据（50 视频 / 4 并发 / 同机混部）下可正常跑通，但**尚不足以证明生产级 NFR（如 10,000 视频、1,000 并发 P99 < 80ms 或单视频 300 并发 P99 < 120ms）已达标**。
 
-### 后续建议（二期演进方向）：
-- **发号器扩容**：Redis `INCR` 发号器（`internal/infra/redis/sequence.go`，M7 已落地）已把发布时序与自增主键解耦；若单键吞吐成为瓶颈，可演进为号段模式（Leaf / TinyID 一类）批量预取，进一步降低每次发布的 Redis 往返；
-- **异步转码与内容审核**：接入基于 FFmpeg 的分片转码队列与违规初审机制，提升生产环境端到端闭环稳定性。
+若需产出可用于生产验收或对外承诺的性能基线，需满足以下重测前提：
+1. 压测端与被测 API / MySQL / Redis / RabbitMQ **分机隔离部署**；
+2. 走完整 **HTTP 链路**（含 Gin、鉴权、Tag/Favorite 水化、限流与日志），并将可复现压测脚本纳入仓库；
+3. 使用真实 **P50/P95/P99 分位数统计**（如 hdrhistogram 或独立压测工具），严禁将 `testing.B` 并行 `ns/op` 当作延迟；
+4. 明确数据规模（冷区 vs 热区分布、`publish_seq` 连续填充）、缓存预热与命中率、以及读写混合比例；
+5. 补齐 `Playback` 基准测试与真实发 RabbitMQ 的 Outbox 压测。

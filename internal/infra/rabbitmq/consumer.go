@@ -18,6 +18,26 @@ import (
 // and spins the consumer in a tight loop.
 const defaultMaxDeliveryAttempts = 5
 
+const (
+	defaultRetryBackoffBase = 100 * time.Millisecond
+	defaultRetryBackoffMax  = 5 * time.Second
+)
+
+// defaultExponentialBackoff computes bounded exponential backoff for 1-based attempt numbers.
+func defaultExponentialBackoff(attempt int) time.Duration {
+	if attempt <= 0 {
+		attempt = 1
+	}
+	delay := defaultRetryBackoffBase
+	for i := 1; i < attempt && delay < defaultRetryBackoffMax; i++ {
+		delay *= 2
+	}
+	if delay > defaultRetryBackoffMax {
+		return defaultRetryBackoffMax
+	}
+	return delay
+}
+
 // attemptKeyTTL discards retry counters for deliveries that never come back.
 const attemptKeyTTL = time.Hour
 
@@ -119,6 +139,7 @@ type Consumer struct {
 	maxAttempts     int
 	attempts        AttemptTracker
 	deadLetterQueue string
+	retryBackoff    func(attempt int) time.Duration
 }
 
 // NewConsumer creates a new RabbitMQ consumer instance.
@@ -145,6 +166,7 @@ func NewConsumer(conn *amqp.Connection, exchange, queue string, routingKeys []st
 		maxAttempts:     defaultMaxDeliveryAttempts,
 		attempts:        newMemoryAttemptTracker(),
 		deadLetterQueue: queue + ".dead",
+		retryBackoff:    defaultExponentialBackoff,
 	}, nil
 }
 
@@ -156,6 +178,14 @@ func (c *Consumer) WithRetryPolicy(tracker AttemptTracker, maxAttempts int) *Con
 	}
 	if maxAttempts > 0 {
 		c.maxAttempts = maxAttempts
+	}
+	return c
+}
+
+// WithRetryBackoff overrides the delay applied before requeueing a failed delivery.
+func (c *Consumer) WithRetryBackoff(fn func(attempt int) time.Duration) *Consumer {
+	if fn != nil {
+		c.retryBackoff = fn
 	}
 	return c
 }
@@ -290,13 +320,27 @@ func (c *Consumer) handleFailure(ctx context.Context, ch *amqp.Channel, d amqp.D
 
 	permanent := IsPermanent(handlerErr)
 	if c.shouldRequeue(attempts, permanent) {
-		slog.Warn("rabbitmq message handler failed, requeueing",
+		backoffFn := c.retryBackoff
+		if backoffFn == nil {
+			backoffFn = defaultExponentialBackoff
+		}
+		delay := backoffFn(attempts)
+		slog.Warn("rabbitmq message handler failed, requeueing after backoff",
 			"queue", c.queue,
 			"msg_id", d.MessageId,
 			"attempt", attempts,
 			"max_attempts", c.maxAttempts,
+			"backoff", delay,
 			"error", handlerErr,
 		)
+		if delay > 0 {
+			timer := time.NewTimer(delay)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+			case <-timer.C:
+			}
+		}
 		_ = d.Nack(false, true)
 		return
 	}

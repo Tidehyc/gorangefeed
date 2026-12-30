@@ -3,6 +3,7 @@ package middleware
 import (
 	"context"
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -14,6 +15,12 @@ import (
 )
 
 func getTestRedis(t *testing.T) *redis.Client {
+	if conn, err := net.DialTimeout("tcp", "127.0.0.1:6380", 150*time.Millisecond); err != nil {
+		t.Skipf("skipping ratelimiter test: redis port 127.0.0.1:6380 unreachable (%v)", err)
+		return nil
+	} else {
+		_ = conn.Close()
+	}
 	rdb := redis.NewClient(&redis.Options{
 		Addr: "127.0.0.1:6380",
 		DB:   2, // use DB 2 for ratelimit tests

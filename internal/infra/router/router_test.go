@@ -186,6 +186,9 @@ func TestRouter_WebRoutes(t *testing.T) {
 	tempDir := t.TempDir()
 	indexFile := filepath.Join(tempDir, "index.html")
 	_ = os.WriteFile(indexFile, []byte("<!DOCTYPE html><html><body><h1>GoRangeFeed Web</h1></body></html>"), 0644)
+	legacyDir := filepath.Join(tempDir, "legacy")
+	_ = os.MkdirAll(legacyDir, 0755)
+	_ = os.WriteFile(filepath.Join(legacyDir, "index.html"), []byte("<!DOCTYPE html><html><body><h1>Legacy</h1></body></html>"), 0644)
 
 	deps := DependencyChecks{}
 	r := NewRouter(deps)
@@ -203,13 +206,20 @@ func TestRouter_WebRoutes(t *testing.T) {
 		t.Fatalf("expected body to contain 'GoRangeFeed Web', got %s", w.Body.String())
 	}
 
-	// Test GET /web/ (or /web/index.html redirects to canonical /web/)
-	req2 := httptest.NewRequest(http.MethodGet, "/web/", nil)
+	// Test GET /web/legacy/
+	req2 := httptest.NewRequest(http.MethodGet, "/web/legacy/", nil)
 	w2 := httptest.NewRecorder()
 	r.ServeHTTP(w2, req2)
 
 	if w2.Code != http.StatusOK {
-		t.Fatalf("expected 200 OK for GET /web/, got %d", w2.Code)
+		t.Fatalf("expected 200 OK for GET /web/legacy/, got %d", w2.Code)
+	}
+	// Test GET /web/ is not exposed
+	req3 := httptest.NewRequest(http.MethodGet, "/web/", nil)
+	w3 := httptest.NewRecorder()
+	r.ServeHTTP(w3, req3)
+	if w3.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 for GET /web/, got %d", w3.Code)
 	}
 }
 

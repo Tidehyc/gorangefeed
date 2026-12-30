@@ -66,6 +66,7 @@ func doJSON(t *testing.T, r *gin.Engine, method, path, token string, payload int
 }
 
 func TestHandler_ChangePassword(t *testing.T) {
+	t.Parallel()
 	h, _, jwtMgr, _, tempDir := setupTestHandler(t)
 	defer os.RemoveAll(tempDir)
 	r := setupTestEngine(h, jwtMgr)
@@ -113,6 +114,7 @@ func TestHandler_ChangePassword(t *testing.T) {
 }
 
 func TestHandler_DeleteAccount(t *testing.T) {
+	t.Parallel()
 	h, _, jwtMgr, _, tempDir := setupTestHandler(t)
 	defer os.RemoveAll(tempDir)
 	r := setupTestEngine(h, jwtMgr)

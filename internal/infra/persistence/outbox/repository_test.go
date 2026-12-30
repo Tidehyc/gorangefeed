@@ -97,7 +97,7 @@ func TestGormOutboxRepository_ClaimAndLifecycle(t *testing.T) {
 	}
 
 	// 3. Mark sent
-	if err := repo.MarkSent(ctx, event.EventID); err != nil {
+	if err := repo.MarkSent(ctx, event.EventID, token); err != nil {
 		t.Fatalf("MarkSent failed: %v", err)
 	}
 

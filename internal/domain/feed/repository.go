@@ -97,6 +97,8 @@ type FollowingFeedRepository interface {
 	GetInboxVideoIDs(ctx context.Context, userID int64, cursor int64, limit int) ([]int64, error)
 	// GetAuthorOutboxVideoIDs retrieves video IDs from author's outbox ZSet with cursor pagination (strictly score < cursor).
 	GetAuthorOutboxVideoIDs(ctx context.Context, authorID int64, cursor int64, limit int) ([]int64, error)
+	// BatchGetAuthorOutboxVideoIDs retrieves video IDs from multiple authors' outbox ZSets via a pipeline.
+	BatchGetAuthorOutboxVideoIDs(ctx context.Context, authorIDs []int64, cursor int64, limit int) (map[int64][]int64, error)
 	// CheckInboxExists checks whether the user's inbox ZSet currently exists in Redis.
 	CheckInboxExists(ctx context.Context, userID int64) (bool, error)
 	// PrewarmInbox rebuilds or updates user's inbox ZSet with given video IDs.

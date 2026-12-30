@@ -3,10 +3,29 @@ package account
 import (
 	"errors"
 	"regexp"
+	"sync/atomic"
 	"unicode"
 
 	"golang.org/x/crypto/bcrypt"
 )
+
+var bcryptCost atomic.Int32
+
+func init() {
+	bcryptCost.Store(int32(bcrypt.DefaultCost))
+}
+
+// SetBcryptCostForTesting overrides the bcrypt hashing cost for the duration of a test
+// and returns a restore function. Production code always uses bcrypt.DefaultCost.
+func SetBcryptCostForTesting(cost int) func() {
+	if cost < bcrypt.MinCost || cost > bcrypt.MaxCost {
+		panic("invalid bcrypt cost for testing")
+	}
+	prev := bcryptCost.Swap(int32(cost))
+	return func() {
+		bcryptCost.Store(prev)
+	}
+}
 
 var (
 	ErrUsernameInvalid = errors.New("username must be 3-32 characters long and contain only letters, numbers, and underscores")
@@ -60,7 +79,7 @@ func ValidatePassword(password string) error {
 
 // HashPassword hashes a plain text password using bcrypt.
 func HashPassword(password string) (string, error) {
-	bytes, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	bytes, err := bcrypt.GenerateFromPassword([]byte(password), int(bcryptCost.Load()))
 	if err != nil {
 		return "", err
 	}

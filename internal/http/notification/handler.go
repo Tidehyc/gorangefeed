@@ -3,6 +3,7 @@ package notification
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"time"
@@ -300,6 +301,7 @@ func mapNotificationError(err error) error {
 	case errors.Is(err, domainnotification.ErrTicketExpired):
 		return response.ErrUnauthorized(err.Error())
 	default:
-		return response.ErrInternal(err.Error())
+		slog.Error("notification handler internal error", "error", err)
+		return response.ErrInternal("Internal server error")
 	}
 }

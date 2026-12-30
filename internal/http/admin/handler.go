@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"log/slog"
 	"strconv"
 
 	domainmoderation "github.com/Tidehyc/gorangefeed/internal/domain/moderation"
@@ -42,7 +43,8 @@ func (h *Handler) ListReviews(c *gin.Context) {
 
 	tasks, nextCursor, hasMore, err := h.svc.ListReviewTasks(c.Request.Context(), domainmoderation.ReviewStatus(req.Status), req.Cursor, limit)
 	if err != nil {
-		response.Fail(c, response.ErrInternal(err.Error()))
+		slog.Error("admin list review tasks failed", "error", err)
+		response.Fail(c, response.ErrInternal("Internal server error"))
 		return
 	}
 
@@ -88,7 +90,8 @@ func (h *Handler) ReviewVideo(c *gin.Context) {
 			response.Fail(c, response.ErrInvalidParam("action must be 'approve' or 'reject'"))
 			return
 		}
-		response.Fail(c, response.ErrInternal(err.Error()))
+		slog.Error("admin review video failed", "video_id", videoID, "error", err)
+		response.Fail(c, response.ErrInternal("Internal server error"))
 		return
 	}
 
@@ -130,7 +133,8 @@ func (h *Handler) TakedownVideo(c *gin.Context) {
 			response.Fail(c, response.ErrConflict("video is already taken down"))
 			return
 		}
-		response.Fail(c, response.ErrInternal(err.Error()))
+		slog.Error("admin takedown video failed", "video_id", videoID, "error", err)
+		response.Fail(c, response.ErrInternal("Internal server error"))
 		return
 	}
 
@@ -164,7 +168,8 @@ func (h *Handler) BanUser(c *gin.Context) {
 
 	credentialsRevoked, err := h.svc.BanUser(c.Request.Context(), userID, operatorID, req.Reason)
 	if err != nil {
-		response.Fail(c, response.ErrInternal(err.Error()))
+		slog.Error("admin ban user failed", "user_id", userID, "error", err)
+		response.Fail(c, response.ErrInternal("Internal server error"))
 		return
 	}
 
@@ -194,7 +199,8 @@ func (h *Handler) UnbanUser(c *gin.Context) {
 	operatorID := middleware.MustGetUserID(c)
 
 	if err := h.svc.UnbanUser(c.Request.Context(), userID, operatorID, req.Reason); err != nil {
-		response.Fail(c, response.ErrInternal(err.Error()))
+		slog.Error("admin unban user failed", "user_id", userID, "error", err)
+		response.Fail(c, response.ErrInternal("Internal server error"))
 		return
 	}
 

@@ -2,6 +2,7 @@ package upload
 
 import (
 	"errors"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -15,12 +16,32 @@ import (
 
 // Handler handles HTTP requests for chunked uploads and resumable transfers.
 type Handler struct {
-	svc serviceupload.Service
+	svc               serviceupload.Service
+	maxChunkBodyBytes int64
 }
 
 // NewHandler creates a new chunked upload Handler instance.
 func NewHandler(svc serviceupload.Service) *Handler {
-	return &Handler{svc: svc}
+	return &Handler{
+		svc:               svc,
+		maxChunkBodyBytes: domainupload.MaxFileSize + (1 << 20),
+	}
+}
+
+// MaxChunkBodyBytes returns the configured multipart request body cap for UploadChunk.
+func (h *Handler) MaxChunkBodyBytes() int64 {
+	if h.maxChunkBodyBytes > 0 {
+		return h.maxChunkBodyBytes
+	}
+	return domainupload.MaxFileSize + (1 << 20)
+}
+
+// WithMaxChunkBodyBytes overrides the multipart request body cap when limit > 0.
+func (h *Handler) WithMaxChunkBodyBytes(limit int64) *Handler {
+	if limit > 0 {
+		h.maxChunkBodyBytes = limit
+	}
+	return h
 }
 
 func mapUploadError(err error) error {
@@ -70,7 +91,8 @@ func (h *Handler) InitSession(c *gin.Context) {
 
 	var req InitUploadRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.Fail(c, response.ErrInvalidParam("Invalid request body: "+err.Error()))
+		slog.Debug("invalid init upload request body", "error", err)
+		response.Fail(c, response.ErrInvalidParam("Invalid request body"))
 		return
 	}
 
@@ -105,7 +127,7 @@ func (h *Handler) UploadChunk(c *gin.Context) {
 	}
 
 	// Bound multipart body before FormFile triggers ParseMultipartForm disk buffering.
-	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, domainupload.MaxFileSize+(1<<20))
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, h.MaxChunkBodyBytes())
 
 	uploadID := strings.TrimSpace(c.PostForm("upload_id"))
 	if uploadID == "" {
@@ -128,7 +150,8 @@ func (h *Handler) UploadChunk(c *gin.Context) {
 
 	file, err := c.FormFile("file")
 	if err != nil {
-		response.Fail(c, response.ErrInvalidParam("Missing or invalid chunk file: "+err.Error()))
+		slog.Debug("missing or invalid chunk file", "error", err)
+		response.Fail(c, response.ErrInvalidParam("Missing or invalid chunk file"))
 		return
 	}
 
@@ -186,7 +209,8 @@ func (h *Handler) Complete(c *gin.Context) {
 
 	var req CompleteUploadRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.Fail(c, response.ErrInvalidParam("Invalid request body: "+err.Error()))
+		slog.Debug("invalid complete upload request body", "error", err)
+		response.Fail(c, response.ErrInvalidParam("Invalid request body"))
 		return
 	}
 
