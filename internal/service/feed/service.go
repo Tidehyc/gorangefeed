@@ -967,6 +967,17 @@ func (s *service) hotPageIDs(ctx context.Context, asOf int64, asOfTime time.Time
 	s.hotCacheMu.Unlock()
 
 	val, err, _ := s.sfGroup.Do(key, func() (interface{}, error) {
+		// Double-check: a caller that missed the cache above may only enter
+		// singleflight after the previous flight finished and populated the
+		// cache. Without this recheck it would start a redundant store load,
+		// so a concurrent burst could collapse into several loads instead of one.
+		s.hotCacheMu.Lock()
+		if entry, ok := s.hotCache[key]; ok && time.Now().Before(entry.expiresAt) {
+			s.hotCacheMu.Unlock()
+			return entry, nil
+		}
+		s.hotCacheMu.Unlock()
+
 		ids, err := s.hotStore.ListBySnapshot(ctx, asOfTime, offset, limit)
 		if err != nil {
 			return nil, err
