@@ -2,6 +2,7 @@ package moderation
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -245,12 +246,30 @@ func (s *service) resolvePublishSeq(ctx context.Context, videoID int64) int64 {
 }
 
 func (s *service) TakedownVideo(ctx context.Context, videoID int64, reviewerID int64, reason string) error {
+	if videoID <= 0 {
+		return domainmoderation.ErrInvalidVideoID
+	}
+	if reviewerID <= 0 {
+		return domainmoderation.ErrUnauthorizedReviewer
+	}
+
 	task, err := s.repo.GetTaskByVideoID(ctx, videoID)
 	if err != nil {
-		// If task record doesn't exist, create an approved one first so it can transition to takedown
-		task, _ = domainmoderation.NewReviewTask(videoID, domainmoderation.ReviewPolicyPostReview)
-		_ = task.ApplyMachineResult(0, nil)
-		_ = s.repo.CreateTask(ctx, task)
+		if !errors.Is(err, domainmoderation.ErrTaskNotFound) {
+			return fmt.Errorf("get review task for takedown: %w", err)
+		}
+		// If no task record exists yet (e.g. legacy published video), create an approved one
+		// before transitioning to takedown.
+		task, err = domainmoderation.NewReviewTask(videoID, domainmoderation.ReviewPolicyPostReview)
+		if err != nil {
+			return err
+		}
+		if err := task.ApplyMachineResult(0, nil); err != nil {
+			return fmt.Errorf("init fallback task for takedown: %w", err)
+		}
+		if err := s.repo.CreateTask(ctx, task); err != nil {
+			return fmt.Errorf("create fallback task for takedown: %w", err)
+		}
 	}
 
 	if err := task.Takedown(reviewerID, reason); err != nil {
@@ -261,20 +280,26 @@ func (s *service) TakedownVideo(ctx context.Context, videoID int64, reviewerID i
 	}
 
 	if s.videoRepo != nil {
-		_ = s.videoRepo.UpdateStatus(ctx, videoID, 0, domainvideo.VideoStatusHidden)
+		if err := s.videoRepo.UpdateStatus(ctx, videoID, 0, domainvideo.VideoStatusHidden); err != nil {
+			s.logger.Warn("failed to hide video during takedown", "video_id", videoID, "error", err)
+		}
 	}
 	if s.timelineRepo != nil {
-		_ = s.timelineRepo.Remove(ctx, videoID)
+		if err := s.timelineRepo.Remove(ctx, videoID); err != nil {
+			s.logger.Warn("failed to remove video from timeline during takedown", "video_id", videoID, "error", err)
+		}
 	}
 
-	_ = s.repo.CreateLog(ctx, &domainmoderation.ModerationLog{
+	if err := s.repo.CreateLog(ctx, &domainmoderation.ModerationLog{
 		TargetType: domainmoderation.TargetTypeVideo,
 		TargetID:   videoID,
 		Action:     domainmoderation.ActionTakedown,
 		OperatorID: reviewerID,
 		Reason:     reason,
 		CreatedAt:  time.Now().UTC(),
-	})
+	}); err != nil {
+		s.logger.Warn("failed to record takedown audit log", "video_id", videoID, "error", err)
+	}
 	return nil
 }
 

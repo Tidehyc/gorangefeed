@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"errors"
 	"log/slog"
 	"strconv"
 
@@ -78,15 +79,15 @@ func (h *Handler) ReviewVideo(c *gin.Context) {
 	reviewerID := middleware.MustGetUserID(c)
 
 	if err := h.svc.ReviewVideo(c.Request.Context(), videoID, reviewerID, req.Action, req.ReviewNote); err != nil {
-		if err == domainmoderation.ErrTaskNotFound {
+		if errors.Is(err, domainmoderation.ErrTaskNotFound) {
 			response.Fail(c, response.ErrNotFound("review task not found"))
 			return
 		}
-		if err == domainmoderation.ErrTaskAlreadyProcessed {
+		if errors.Is(err, domainmoderation.ErrTaskAlreadyProcessed) {
 			response.Fail(c, response.ErrConflict("review task is already processed"))
 			return
 		}
-		if err == domainmoderation.ErrInvalidAction {
+		if errors.Is(err, domainmoderation.ErrInvalidAction) {
 			response.Fail(c, response.ErrInvalidParam("action must be 'approve' or 'reject'"))
 			return
 		}
@@ -129,8 +130,12 @@ func (h *Handler) TakedownVideo(c *gin.Context) {
 	operatorID := middleware.MustGetUserID(c)
 
 	if err := h.svc.TakedownVideo(c.Request.Context(), videoID, operatorID, req.Reason); err != nil {
-		if err == domainmoderation.ErrTaskAlreadyProcessed {
-			response.Fail(c, response.ErrConflict("video is already taken down"))
+		if errors.Is(err, domainmoderation.ErrTaskAlreadyProcessed) {
+			response.Fail(c, response.ErrConflict("video cannot be taken down in its current moderation state"))
+			return
+		}
+		if errors.Is(err, domainmoderation.ErrInvalidVideoID) {
+			response.Fail(c, response.ErrInvalidParam("invalid video id"))
 			return
 		}
 		slog.Error("admin takedown video failed", "video_id", videoID, "error", err)

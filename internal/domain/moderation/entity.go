@@ -128,12 +128,13 @@ func (t *ReviewTask) RejectByHuman(reviewerID int64, note string) error {
 	return nil
 }
 
-// Takedown takes down a previously approved video.
+// Takedown takes down an approved or pending-review video. Terminal states (rejected, takedown)
+// cannot be transitioned.
 func (t *ReviewTask) Takedown(reviewerID int64, reason string) error {
 	if reviewerID <= 0 {
 		return ErrUnauthorizedReviewer
 	}
-	if t.Status != ReviewStatusApproved {
+	if t.Status != ReviewStatusApproved && t.Status != ReviewStatusPendingHuman && t.Status != ReviewStatusPendingMachine {
 		return ErrTaskAlreadyProcessed
 	}
 	t.Status = ReviewStatusTakedown
