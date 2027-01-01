@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	domainmoderation "github.com/Tidehyc/gorangefeed/internal/domain/moderation"
 	"github.com/Tidehyc/gorangefeed/internal/infra/config"
 	"github.com/Tidehyc/gorangefeed/internal/infra/logger"
 	"github.com/Tidehyc/gorangefeed/internal/infra/mysql"
@@ -19,6 +20,7 @@ import (
 	persistenceaccount "github.com/Tidehyc/gorangefeed/internal/infra/persistence/account"
 	persistencecreator "github.com/Tidehyc/gorangefeed/internal/infra/persistence/creator"
 	persistencefeed "github.com/Tidehyc/gorangefeed/internal/infra/persistence/feed"
+	persistencemoderation "github.com/Tidehyc/gorangefeed/internal/infra/persistence/moderation"
 	persistencenotification "github.com/Tidehyc/gorangefeed/internal/infra/persistence/notification"
 	persistenceoutbox "github.com/Tidehyc/gorangefeed/internal/infra/persistence/outbox"
 	persistencerelation "github.com/Tidehyc/gorangefeed/internal/infra/persistence/relation"
@@ -27,6 +29,7 @@ import (
 	"github.com/Tidehyc/gorangefeed/internal/infra/redis"
 	infrascheduler "github.com/Tidehyc/gorangefeed/internal/infra/scheduler"
 	servicefeed "github.com/Tidehyc/gorangefeed/internal/service/feed"
+	servicemoderation "github.com/Tidehyc/gorangefeed/internal/service/moderation"
 	servicenotification "github.com/Tidehyc/gorangefeed/internal/service/notification"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	amqp "github.com/rabbitmq/amqp091-go"
@@ -325,7 +328,16 @@ func main() {
 	var maxPublishSeq int64
 	_ = db.Table("videos").Select("COALESCE(MAX(publish_seq), 0)").Scan(&maxPublishSeq).Error
 	_ = seqGen.InitializeSequence(ctx, maxPublishSeq)
+	creatorReviewPolicy := domainmoderation.ReviewPolicyPreReview
+	if cfg.Moderation.CreatorPolicy == "post_review" {
+		creatorReviewPolicy = domainmoderation.ReviewPolicyPostReview
+	}
+	tokenStore := persistenceaccount.NewTokenStore(rdb)
+	moderationRepo := persistencemoderation.NewRepository(db)
+	acMatcher := servicemoderation.NewACMatcher()
+	moderationSvc := servicemoderation.NewService(moderationRepo, acMatcher, videoRepo, timelineRepo, accountRepo, tokenStore, seqGen, l)
 	delayedScheduler := infrascheduler.NewDelayedScheduler(rdb, taskRepo, videoRepo, draftRepo, seqGen, timelineRepo, pageCache, nil)
+	delayedScheduler.SetModeration(moderationSvc, creatorReviewPolicy)
 	delayedScheduler.Start(ctx)
 	l.Info("creator delayed scheduler started successfully")
 

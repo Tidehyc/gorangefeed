@@ -3,9 +3,11 @@ package creator
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"time"
 
 	domaincreator "github.com/Tidehyc/gorangefeed/internal/domain/creator"
+	domainmoderation "github.com/Tidehyc/gorangefeed/internal/domain/moderation"
 	domainoutbox "github.com/Tidehyc/gorangefeed/internal/domain/outbox"
 	domainvideo "github.com/Tidehyc/gorangefeed/internal/domain/video"
 	infrascheduler "github.com/Tidehyc/gorangefeed/internal/infra/scheduler"
@@ -52,13 +54,37 @@ type Service interface {
 	CancelScheduledTask(ctx context.Context, taskID string, authorID int64) error
 }
 
+// VideoModerator submits a newly published video for content compliance scanning.
+type VideoModerator interface {
+	SubmitVideoForReview(ctx context.Context, videoID int64, policy domainmoderation.ReviewPolicy, title, desc string) (*domainmoderation.ReviewTask, error)
+}
+
+// Option configures optional dependencies on the creator Service.
+type Option func(*service)
+
+// WithModeration wires content moderation into draft publishing using policy (defaults to PreReview).
+func WithModeration(moderator VideoModerator, policy domainmoderation.ReviewPolicy) Option {
+	return func(s *service) {
+		if moderator == nil {
+			return
+		}
+		if policy != domainmoderation.ReviewPolicyPreReview && policy != domainmoderation.ReviewPolicyPostReview {
+			policy = domainmoderation.ReviewPolicyPreReview
+		}
+		s.moderator = moderator
+		s.reviewPolicy = policy
+	}
+}
+
 type service struct {
-	draftRepo domaincreator.DraftRepository
-	taskRepo  domaincreator.ScheduledTaskRepository
-	videoRepo domainvideo.Repository
-	seqGen    domaincreator.SequenceGenerator
-	scheduler *infrascheduler.DelayedScheduler
-	feedSvc   servicefeed.Service
+	draftRepo    domaincreator.DraftRepository
+	taskRepo     domaincreator.ScheduledTaskRepository
+	videoRepo    domainvideo.Repository
+	seqGen       domaincreator.SequenceGenerator
+	scheduler    *infrascheduler.DelayedScheduler
+	feedSvc      servicefeed.Service
+	moderator    VideoModerator
+	reviewPolicy domainmoderation.ReviewPolicy
 }
 
 // NewService constructs a new Creator Center Service.
@@ -69,15 +95,23 @@ func NewService(
 	seqGen domaincreator.SequenceGenerator,
 	scheduler *infrascheduler.DelayedScheduler,
 	feedSvc servicefeed.Service,
+	opts ...Option,
 ) Service {
-	return &service{
-		draftRepo: draftRepo,
-		taskRepo:  taskRepo,
-		videoRepo: videoRepo,
-		seqGen:    seqGen,
-		scheduler: scheduler,
-		feedSvc:   feedSvc,
+	s := &service{
+		draftRepo:    draftRepo,
+		taskRepo:     taskRepo,
+		videoRepo:    videoRepo,
+		seqGen:       seqGen,
+		scheduler:    scheduler,
+		feedSvc:      feedSvc,
+		reviewPolicy: domainmoderation.ReviewPolicyPreReview,
 	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(s)
+		}
+	}
+	return s
 }
 
 func (s *service) SaveDraft(ctx context.Context, authorID int64, req SaveDraftRequest) (*domaincreator.Draft, error) {
@@ -246,8 +280,27 @@ func (s *service) PublishDraft(ctx context.Context, draftID int64, authorID int6
 		return nil, err
 	}
 
-	// 4. Append to Redis global feed timeline with sequence
-	if s.feedSvc != nil && video != nil {
+	// 4. Content moderation gate before exposing to the global feed timeline
+	allowTimeline := true
+	if s.moderator != nil && video != nil {
+		task, modErr := s.moderator.SubmitVideoForReview(ctx, video.ID, s.reviewPolicy, video.Title, video.Description)
+		if modErr != nil {
+			slog.Warn("creator draft publish moderation failed", "video_id", video.ID, "policy", s.reviewPolicy, "error", modErr)
+			if s.reviewPolicy == domainmoderation.ReviewPolicyPreReview {
+				allowTimeline = false
+				video.Hide()
+				if err := s.videoRepo.UpdateStatus(ctx, video.ID, 0, domainvideo.VideoStatusHidden); err != nil {
+					slog.Warn("failed to hide video after PreReview moderation error", "video_id", video.ID, "error", err)
+				}
+			}
+		} else if task != nil && (task.IsRejected() || (s.reviewPolicy == domainmoderation.ReviewPolicyPreReview && task.IsPending())) {
+			allowTimeline = false
+			video.Hide()
+		}
+	}
+
+	// 5. Append to Redis global feed timeline with sequence
+	if allowTimeline && s.feedSvc != nil && video != nil {
 		if err := s.feedSvc.AppendTimelineWithSeq(ctx, video.ID, video.PublishSeq); err != nil {
 			// Timeline append failure logged but does not abort publication
 		}

@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strconv"
 	"sync"
 	"time"
 
 	domaincreator "github.com/Tidehyc/gorangefeed/internal/domain/creator"
 	domainfeed "github.com/Tidehyc/gorangefeed/internal/domain/feed"
+	domainmoderation "github.com/Tidehyc/gorangefeed/internal/domain/moderation"
 	domainoutbox "github.com/Tidehyc/gorangefeed/internal/domain/outbox"
 	domainvideo "github.com/Tidehyc/gorangefeed/internal/domain/video"
 	"github.com/google/uuid"
@@ -30,6 +32,11 @@ type Config struct {
 	PollInterval  time.Duration
 }
 
+// VideoModerator submits a scheduled video for content compliance scanning before timeline exposure.
+type VideoModerator interface {
+	SubmitVideoForReview(ctx context.Context, videoID int64, policy domainmoderation.ReviewPolicy, title, desc string) (*domainmoderation.ReviewTask, error)
+}
+
 // DelayedScheduler handles the execution of scheduled publish tasks using Redis ZSets
 // and distributed locking for mutual exclusion across worker replicas.
 type DelayedScheduler struct {
@@ -46,11 +53,14 @@ type DelayedScheduler struct {
 	timelineRepo domainfeed.TimelineRepository
 	pageCache    domainfeed.PageCacheRepository
 
+	moderator    VideoModerator
+	reviewPolicy domainmoderation.ReviewPolicy
+
 	onPublishedHook func(ctx context.Context, videoID int64, publishSeq int64)
 
-	stopCh chan struct{}
-	wg     sync.WaitGroup
-	mu     sync.Mutex
+	stopCh  chan struct{}
+	wg      sync.WaitGroup
+	mu      sync.Mutex
 	running bool
 }
 
@@ -101,6 +111,17 @@ func NewDelayedScheduler(
 func (s *DelayedScheduler) SetOnPublishedHook(hook func(ctx context.Context, videoID int64, publishSeq int64)) {
 	s.mu.Lock()
 	s.onPublishedHook = hook
+	s.mu.Unlock()
+}
+
+// SetModeration wires content moderation into scheduled publishing with policy (defaults to PreReview).
+func (s *DelayedScheduler) SetModeration(moderator VideoModerator, policy domainmoderation.ReviewPolicy) {
+	if policy != domainmoderation.ReviewPolicyPreReview && policy != domainmoderation.ReviewPolicyPostReview {
+		policy = domainmoderation.ReviewPolicyPreReview
+	}
+	s.mu.Lock()
+	s.moderator = moderator
+	s.reviewPolicy = policy
 	s.mu.Unlock()
 }
 
@@ -264,14 +285,42 @@ func (s *DelayedScheduler) processSingleTask(ctx context.Context, taskID string)
 		}
 	}
 
-	// 8. Append to Redis global feed timeline with publishSeq
-	if s.timelineRepo != nil {
-		_ = s.timelineRepo.AppendWithSeq(ctx, video.ID, publishSeq)
+	// 8. Run content moderation gate before exposing to the global feed timeline
+	allowTimeline := true
+	s.mu.Lock()
+	moderator := s.moderator
+	policy := s.reviewPolicy
+	s.mu.Unlock()
+	if policy != domainmoderation.ReviewPolicyPreReview && policy != domainmoderation.ReviewPolicyPostReview {
+		policy = domainmoderation.ReviewPolicyPreReview
 	}
-	if s.pageCache != nil {
-		_ = s.pageCache.DeletePage(ctx, "feed:page:global:public:0:10:v1")
-		_ = s.pageCache.DeletePage(ctx, "feed:page:global:public:0:3:v1")
-		_ = s.pageCache.DeletePage(ctx, "feed:page:global:public:0:2:v1")
+	if moderator != nil {
+		modTask, modErr := moderator.SubmitVideoForReview(ctx, video.ID, policy, video.Title, video.Description)
+		if modErr != nil {
+			slog.Warn("scheduled publish moderation failed", "task_id", taskID, "video_id", video.ID, "policy", policy, "error", modErr)
+			if policy == domainmoderation.ReviewPolicyPreReview {
+				allowTimeline = false
+				video.Hide()
+				if err := s.videoRepo.UpdateStatus(ctx, video.ID, 0, domainvideo.VideoStatusHidden); err != nil {
+					slog.Warn("failed to hide scheduled video after PreReview moderation error", "video_id", video.ID, "error", err)
+				}
+			}
+		} else if modTask != nil && (modTask.IsRejected() || (policy == domainmoderation.ReviewPolicyPreReview && modTask.IsPending())) {
+			allowTimeline = false
+			video.Hide()
+		}
+	}
+
+	// 9. Append to Redis global feed timeline with publishSeq when allowed by moderation
+	if allowTimeline {
+		if s.timelineRepo != nil {
+			_ = s.timelineRepo.AppendWithSeq(ctx, video.ID, publishSeq)
+		}
+		if s.pageCache != nil {
+			_ = s.pageCache.DeletePage(ctx, "feed:page:global:public:0:10:v1")
+			_ = s.pageCache.DeletePage(ctx, "feed:page:global:public:0:3:v1")
+			_ = s.pageCache.DeletePage(ctx, "feed:page:global:public:0:2:v1")
+		}
 	}
 
 	s.mu.Lock()

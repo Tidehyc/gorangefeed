@@ -318,11 +318,16 @@ func (h *Handler) PublishDraft(c *gin.Context) {
 		return
 	}
 
+	statusStr := "published"
+	if video != nil && video.IsHidden() {
+		statusStr = "hidden"
+	}
+
 	response.OK(c, gin.H{
 		"video_id":    video.ID,
 		"publish_seq": video.PublishSeq,
 		"title":       video.Title,
-		"status":      "published",
+		"status":      statusStr,
 	})
 }
 

@@ -15,13 +15,19 @@ import (
 
 // Config represents the application configuration.
 type Config struct {
-	App      AppConfig      `yaml:"app"`
-	Server   ServerConfig   `yaml:"server"`
-	Worker   WorkerConfig   `yaml:"worker"`
-	MySQL    MySQLConfig    `yaml:"mysql"`
-	Redis    RedisConfig    `yaml:"redis"`
-	RabbitMQ RabbitMQConfig `yaml:"rabbitmq"`
-	JWT      JWTConfig      `yaml:"jwt"`
+	App        AppConfig        `yaml:"app"`
+	Server     ServerConfig     `yaml:"server"`
+	Worker     WorkerConfig     `yaml:"worker"`
+	MySQL      MySQLConfig      `yaml:"mysql"`
+	Redis      RedisConfig      `yaml:"redis"`
+	RabbitMQ   RabbitMQConfig   `yaml:"rabbitmq"`
+	JWT        JWTConfig        `yaml:"jwt"`
+	Moderation ModerationConfig `yaml:"moderation"`
+}
+
+// ModerationConfig configures content moderation policies.
+type ModerationConfig struct {
+	CreatorPolicy string `yaml:"creator_policy"` // pre_review (default) or post_review
 }
 
 type WorkerConfig struct {
@@ -162,6 +168,9 @@ func Load(filePath string) (*Config, error) {
 			AccessTTL:     2 * time.Hour,
 			RefreshTTL:    7 * 24 * time.Hour,
 		},
+		Moderation: ModerationConfig{
+			CreatorPolicy: "pre_review",
+		},
 	}
 
 	if filePath != "" {
@@ -282,6 +291,11 @@ func applyEnvOverrides(cfg *Config) {
 	}
 	if val := os.Getenv("JWT_REFRESH_SECRET"); val != "" {
 		cfg.JWT.RefreshSecret = val
+	}
+
+	// Moderation overrides
+	if val := os.Getenv("MODERATION_CREATOR_POLICY"); val != "" {
+		cfg.Moderation.CreatorPolicy = strings.ToLower(strings.TrimSpace(val))
 	}
 }
 
@@ -406,6 +420,14 @@ func Validate(cfg *Config) error {
 		}
 		if len(cfg.JWT.AccessSecret) < minProdJWTSecretLen || len(cfg.JWT.RefreshSecret) < minProdJWTSecretLen {
 			return fmt.Errorf("jwt secrets must be at least %d bytes in production", minProdJWTSecretLen)
+		}
+	}
+
+	// Moderation validation
+	if cfg.Moderation.CreatorPolicy != "" {
+		policy := strings.ToLower(strings.TrimSpace(cfg.Moderation.CreatorPolicy))
+		if policy != "pre_review" && policy != "post_review" {
+			return fmt.Errorf("invalid moderation.creator_policy: %q (expected pre_review or post_review)", cfg.Moderation.CreatorPolicy)
 		}
 	}
 

@@ -42,3 +42,6 @@ jwt:
   refresh_secret: "gorangefeed_refresh_default_secret_key"
   access_ttl: 2h
   refresh_ttl: 168h
+
+moderation:
+  creator_policy: "pre_review"

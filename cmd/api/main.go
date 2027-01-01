@@ -197,18 +197,31 @@ func main() {
 	playbackSvc := serviceplayback.NewService()
 	playbackHandler := httpplayback.NewHandler(playbackSvc)
 
-	// 8.7 Assemble Creator Center Domain & Distributed Sequence Generator
+	// 8.7 Assemble Content Moderation & Compliance Domain (shared by creator center and publish hooks)
+	seqGen := redis.NewSequenceGenerator(rdb)
+	moderationRepo := persistencemoderation.NewRepository(db)
+	acMatcher := servicemoderation.NewACMatcher()
+	moderationSvc := servicemoderation.NewService(moderationRepo, acMatcher, videoRepo, timelineRepo, accountRepo, tokenStore, seqGen, l)
+	adminHandler := httpadmin.NewHandler(moderationSvc)
+
+	creatorReviewPolicy := domainmoderation.ReviewPolicyPreReview
+	if cfg.Moderation.CreatorPolicy == "post_review" {
+		creatorReviewPolicy = domainmoderation.ReviewPolicyPostReview
+	}
+
+	// 8.8 Assemble Creator Center Domain & Distributed Sequence Generator
 	draftRepo := persistencecreator.NewDraftRepository(db)
 	taskRepo := persistencecreator.NewScheduledTaskRepository(db)
-	seqGen := redis.NewSequenceGenerator(rdb)
 	var maxPublishSeq int64
 	_ = db.Table("videos").Select("COALESCE(MAX(publish_seq), 0)").Scan(&maxPublishSeq).Error
 	_ = seqGen.InitializeSequence(context.Background(), maxPublishSeq)
 	delayedScheduler := infrascheduler.NewDelayedScheduler(rdb, taskRepo, videoRepo, draftRepo, seqGen, timelineRepo, pageCache, nil)
-	creatorSvc := servicecreator.NewService(draftRepo, taskRepo, videoRepo, seqGen, delayedScheduler, feedSvc)
+	delayedScheduler.SetModeration(moderationSvc, creatorReviewPolicy)
+	creatorSvc := servicecreator.NewService(draftRepo, taskRepo, videoRepo, seqGen, delayedScheduler, feedSvc,
+		servicecreator.WithModeration(moderationSvc, creatorReviewPolicy))
 	creatorHandler := httpcreator.NewHandler(creatorSvc)
 
-	// 8.8 Assemble User Asset Center Domain (Favorites & Watch History)
+	// 8.9 Assemble User Asset Center Domain (Favorites & Watch History)
 	historyRepo := persistenceasset.NewHistoryRepository(db, rdb)
 	assetSvc, err := serviceasset.NewService(favoriteRepo, historyRepo, videoRepo)
 	if err != nil {
@@ -216,12 +229,6 @@ func main() {
 		os.Exit(1)
 	}
 	assetHandler := httpasset.NewHandler(assetSvc)
-
-	// 8.9 Assemble Content Moderation & Compliance Domain
-	moderationRepo := persistencemoderation.NewRepository(db)
-	acMatcher := servicemoderation.NewACMatcher()
-	moderationSvc := servicemoderation.NewService(moderationRepo, acMatcher, videoRepo, timelineRepo, accountRepo, tokenStore, seqGen, l)
-	adminHandler := httpadmin.NewHandler(moderationSvc)
 
 	// Hook into video publishing to allocate monotonic publish_seq and append to timeline
 	videoHandler.AddPublishHook(func(ctx context.Context, videoID int64) {
