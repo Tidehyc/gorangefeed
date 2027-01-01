@@ -262,8 +262,8 @@ func TestDelayedScheduler_EnqueueAndExecute(t *testing.T) {
 		AuthorID:    100,
 		Title:       "Scheduled Video Title",
 		Description: "Scheduled Desc",
-		PlayURL:     "http://example.com/play.mp4",
-		CoverURL:    "http://example.com/cover.jpg",
+		PlayURL:     "/media/videos/play.mp4",
+		CoverURL:    "/media/covers/cover.jpg",
 		ScheduledAt: time.Now().UTC().Add(-1 * time.Second), // already due
 		Status:      domaincreator.ScheduledStatusScheduled,
 	}
@@ -340,7 +340,7 @@ func TestDelayedScheduler_ConcurrencyMutualExclusion(t *testing.T) {
 		TaskID:      taskID,
 		AuthorID:    200,
 		Title:       "Concurrent Task",
-		PlayURL:     "http://example.com/play.mp4",
+		PlayURL:     "/media/videos/play.mp4",
 		ScheduledAt: time.Now().UTC().Add(-2 * time.Second),
 		Status:      domaincreator.ScheduledStatusScheduled,
 	}

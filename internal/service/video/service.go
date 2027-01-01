@@ -27,17 +27,40 @@ type Service interface {
 	DeleteVideo(ctx context.Context, videoID int64, currentUserID int64) error
 }
 
+// Option configures optional dependencies on the video Service.
+type Option func(*service)
+
+// WithAllowedCDNPrefixes configures optional HTTPS CDN prefixes allowed for PlayURL/CoverURL.
+func WithAllowedCDNPrefixes(prefixes []string) Option {
+	return func(s *service) {
+		if len(prefixes) == 0 {
+			s.allowedCDNPrefixes = nil
+			return
+		}
+		cp := make([]string, len(prefixes))
+		copy(cp, prefixes)
+		s.allowedCDNPrefixes = cp
+	}
+}
+
 type service struct {
-	repo        domainvideo.Repository
-	accountRepo domainaccount.Repository
+	repo               domainvideo.Repository
+	accountRepo        domainaccount.Repository
+	allowedCDNPrefixes []string
 }
 
 // NewService creates a new video domain service instance.
-func NewService(repo domainvideo.Repository, accountRepo domainaccount.Repository) Service {
-	return &service{
+func NewService(repo domainvideo.Repository, accountRepo domainaccount.Repository, opts ...Option) Service {
+	s := &service{
 		repo:        repo,
 		accountRepo: accountRepo,
 	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(s)
+		}
+	}
+	return s
 }
 
 func (s *service) Publish(ctx context.Context, authorID int64, title, description, playURL, coverURL string, durationMs int, idempotencyKey string, tags []string) (*domainvideo.VideoDetail, error) {
@@ -82,7 +105,7 @@ func (s *service) Publish(ctx context.Context, authorID int64, title, descriptio
 		Tags:           parsedTags,
 	}
 
-	if err := video.Validate(); err != nil {
+	if err := video.ValidateWithCDNPrefixes(s.allowedCDNPrefixes); err != nil {
 		return nil, response.ErrInvalidParam(err.Error())
 	}
 

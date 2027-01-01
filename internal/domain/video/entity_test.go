@@ -9,7 +9,7 @@ func TestVideo_Validate(t *testing.T) {
 	longTitle := strings.Repeat("a", MaxTitleLength+1)
 	longDesc := strings.Repeat("d", MaxDescriptionLength+1)
 	validTitle := "My First Short Video"
-	validPlayURL := "http://example.com/media/videos/123.mp4"
+	validPlayURL := "/media/videos/123.mp4"
 
 	tests := []struct {
 		name    string

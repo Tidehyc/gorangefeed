@@ -218,8 +218,8 @@ func TestCreatorService_DraftLifecycle(t *testing.T) {
 	draft, err := svc.SaveDraft(ctx, authorID, servicecreator.SaveDraftRequest{
 		Title:       "My First Draft",
 		Description: "Draft Description",
-		PlayURL:     "http://example.com/play.mp4",
-		CoverURL:    "http://example.com/cover.jpg",
+		PlayURL:     "/media/videos/play.mp4",
+		CoverURL:    "/media/covers/cover.jpg",
 		DurationMs:  15000,
 	})
 	if err != nil {
@@ -239,7 +239,7 @@ func TestCreatorService_DraftLifecycle(t *testing.T) {
 	updated, err := svc.UpdateDraft(ctx, draft.ID, authorID, servicecreator.UpdateDraftRequest{
 		Title:       "Updated Draft Title",
 		Description: "Updated Description",
-		PlayURL:     "http://example.com/new_play.mp4",
+		PlayURL:     "/media/videos/new_play.mp4",
 	})
 	if err != nil || updated.Title != "Updated Draft Title" {
 		t.Fatalf("update draft failed: %v", err)
@@ -273,7 +273,7 @@ func TestCreatorService_DraftLifecycle(t *testing.T) {
 	}
 
 	// 6. Delete draft
-	draft2, _ := svc.SaveDraft(ctx, authorID, servicecreator.SaveDraftRequest{Title: "To Delete", PlayURL: "http://example.com/play2.mp4"})
+	draft2, _ := svc.SaveDraft(ctx, authorID, servicecreator.SaveDraftRequest{Title: "To Delete", PlayURL: "/media/videos/play2.mp4"})
 	if err := svc.DeleteDraft(ctx, draft2.ID, authorID); err != nil {
 		t.Fatalf("delete draft failed: %v", err)
 	}
@@ -296,7 +296,7 @@ func TestCreatorService_ScheduledPublishAndCancel(t *testing.T) {
 	// Create draft
 	draft, err := svc.SaveDraft(ctx, authorID, servicecreator.SaveDraftRequest{
 		Title:   "Draft to Schedule",
-		PlayURL: "http://example.com/play.mp4",
+		PlayURL: "/media/videos/play.mp4",
 	})
 	if err != nil {
 		t.Fatalf("save draft failed: %v", err)

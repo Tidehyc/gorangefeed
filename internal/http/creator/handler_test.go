@@ -188,7 +188,7 @@ func TestHandler_ScheduledPublishEndpoints(t *testing.T) {
 	schedTime := time.Now().UTC().Add(10 * time.Minute).Format(time.RFC3339)
 	body, _ := json.Marshal(httpcreator.SchedulePublishRequestPayload{
 		Title:       "Scheduled Video",
-		PlayURL:     "http://example.com/play.mp4",
+		PlayURL:     "/media/videos/play.mp4",
 		ScheduledAt: schedTime,
 	})
 	req := httptest.NewRequest("POST", "/api/v1/creator/publish-scheduled", bytes.NewReader(body))

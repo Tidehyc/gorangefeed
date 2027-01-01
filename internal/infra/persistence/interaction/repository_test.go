@@ -59,7 +59,7 @@ func createTestVideo(t *testing.T, videoRepo domainvideo.Repository) int64 {
 	v := &domainvideo.Video{
 		AuthorID:       authorID,
 		Title:          "Interaction Test Video",
-		PlayURL:        "http://example.com/test.mp4",
+		PlayURL:        "/media/videos/test.mp4",
 		Status:         domainvideo.VideoStatusPublished,
 		IdempotencyKey: &key,
 	}

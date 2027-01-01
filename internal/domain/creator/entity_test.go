@@ -11,8 +11,8 @@ func TestDraft_Validation(t *testing.T) {
 		AuthorID:    1,
 		Title:       "Valid Title",
 		Description: "A great description",
-		PlayURL:     "http://example.com/play.mp4",
-		CoverURL:    "http://example.com/cover.jpg",
+		PlayURL:     "/media/videos/play.mp4",
+		CoverURL:    "/media/covers/cover.jpg",
 		Status:      DraftStatusDraft,
 	}
 
@@ -159,8 +159,8 @@ func TestScheduledTask_Validation(t *testing.T) {
 		AuthorID:    1,
 		Title:       "Valid Scheduled Title",
 		Description: "Desc",
-		PlayURL:     "http://example.com/play.mp4",
-		CoverURL:    "http://example.com/cover.jpg",
+		PlayURL:     "/media/videos/play.mp4",
+		CoverURL:    "/media/covers/cover.jpg",
 		ScheduledAt: now.Add(10 * time.Minute),
 		Status:      ScheduledStatusScheduled,
 	}

@@ -118,7 +118,8 @@ func main() {
 		l.Error("failed to initialize video storage", "error", err)
 		os.Exit(1)
 	}
-	videoSvc := servicevideo.NewService(videoRepo, accountRepo)
+	videoSvc := servicevideo.NewService(videoRepo, accountRepo,
+		servicevideo.WithAllowedCDNPrefixes(cfg.Media.AllowedCDNPrefixes))
 	videoHandler := httpvideo.NewHandler(videoSvc, videoStorage)
 
 	// 6. Assemble Chunked Upload Domain & Storage
@@ -218,7 +219,8 @@ func main() {
 	delayedScheduler := infrascheduler.NewDelayedScheduler(rdb, taskRepo, videoRepo, draftRepo, seqGen, timelineRepo, pageCache, nil)
 	delayedScheduler.SetModeration(moderationSvc, creatorReviewPolicy)
 	creatorSvc := servicecreator.NewService(draftRepo, taskRepo, videoRepo, seqGen, delayedScheduler, feedSvc,
-		servicecreator.WithModeration(moderationSvc, creatorReviewPolicy))
+		servicecreator.WithModeration(moderationSvc, creatorReviewPolicy),
+		servicecreator.WithAllowedCDNPrefixes(cfg.Media.AllowedCDNPrefixes))
 	creatorHandler := httpcreator.NewHandler(creatorSvc)
 
 	// 8.9 Assemble User Asset Center Domain (Favorites & Watch History)

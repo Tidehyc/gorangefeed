@@ -211,7 +211,7 @@ func TestHandler_Publish(t *testing.T) {
 	bodyJSON, _ := json.Marshal(httpvideo.PublishVideoRequest{
 		Title:       "Sample Title",
 		Description: "Sample Description",
-		PlayURL:     "http://example.com/media/videos/1.mp4",
+		PlayURL:     "/media/videos/1.mp4",
 		DurationMs:  15000,
 	})
 

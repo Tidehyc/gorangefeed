@@ -45,3 +45,6 @@ jwt:
 
 moderation:
   creator_policy: "pre_review"
+
+media:
+  allowed_cdn_prefixes: []

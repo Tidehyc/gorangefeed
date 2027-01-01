@@ -76,15 +76,29 @@ func WithModeration(moderator VideoModerator, policy domainmoderation.ReviewPoli
 	}
 }
 
+// WithAllowedCDNPrefixes configures optional HTTPS CDN prefixes allowed for draft/scheduled media URLs.
+func WithAllowedCDNPrefixes(prefixes []string) Option {
+	return func(s *service) {
+		if len(prefixes) == 0 {
+			s.allowedCDNPrefixes = nil
+			return
+		}
+		cp := make([]string, len(prefixes))
+		copy(cp, prefixes)
+		s.allowedCDNPrefixes = cp
+	}
+}
+
 type service struct {
-	draftRepo    domaincreator.DraftRepository
-	taskRepo     domaincreator.ScheduledTaskRepository
-	videoRepo    domainvideo.Repository
-	seqGen       domaincreator.SequenceGenerator
-	scheduler    *infrascheduler.DelayedScheduler
-	feedSvc      servicefeed.Service
-	moderator    VideoModerator
-	reviewPolicy domainmoderation.ReviewPolicy
+	draftRepo          domaincreator.DraftRepository
+	taskRepo           domaincreator.ScheduledTaskRepository
+	videoRepo          domainvideo.Repository
+	seqGen             domaincreator.SequenceGenerator
+	scheduler          *infrascheduler.DelayedScheduler
+	feedSvc            servicefeed.Service
+	moderator          VideoModerator
+	reviewPolicy       domainmoderation.ReviewPolicy
+	allowedCDNPrefixes []string
 }
 
 // NewService constructs a new Creator Center Service.
@@ -129,7 +143,7 @@ func (s *service) SaveDraft(ctx context.Context, authorID int64, req SaveDraftRe
 		Status:      domaincreator.DraftStatusDraft,
 	}
 
-	if err := draft.ValidateForSave(); err != nil {
+	if err := draft.ValidateForSaveWithCDNPrefixes(s.allowedCDNPrefixes); err != nil {
 		return nil, err
 	}
 
@@ -187,7 +201,7 @@ func (s *service) UpdateDraft(ctx context.Context, draftID int64, authorID int64
 	existing.CoverURL = req.CoverURL
 	existing.DurationMs = req.DurationMs
 
-	if err := existing.ValidateForSave(); err != nil {
+	if err := existing.ValidateForSaveWithCDNPrefixes(s.allowedCDNPrefixes); err != nil {
 		return nil, err
 	}
 
@@ -236,6 +250,10 @@ func (s *service) PublishDraft(ctx context.Context, draftID int64, authorID int6
 	}
 
 	video, err := s.draftRepo.PublishDraft(ctx, draftID, authorID, func(pubCtx context.Context, draft *domaincreator.Draft) (*domainvideo.Video, error) {
+		if err := draft.ValidateForPublishWithCDNPrefixes(s.allowedCDNPrefixes); err != nil {
+			return nil, err
+		}
+
 		// 1. Generate monotonic sequence
 		var seq int64
 		if s.seqGen != nil {
@@ -374,7 +392,7 @@ func (s *service) SchedulePublish(ctx context.Context, authorID int64, req Sched
 	}
 
 	now := time.Now().UTC()
-	if err := task.Validate(now); err != nil {
+	if err := task.ValidateWithCDNPrefixes(now, s.allowedCDNPrefixes); err != nil {
 		// If validation fails and draft was marked scheduled, revert draft
 		if req.DraftID != nil && *req.DraftID > 0 {
 			if draft, loadErr := s.draftRepo.GetByID(ctx, *req.DraftID); loadErr == nil {

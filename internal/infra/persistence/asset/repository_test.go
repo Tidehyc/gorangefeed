@@ -76,7 +76,7 @@ func createTestVideoWithStats(t *testing.T, db *gorm.DB, authorID int64) *domain
 	v := &domainvideo.Video{
 		AuthorID:   authorID,
 		Title:      fmt.Sprintf("Asset Test Video %d", time.Now().UnixNano()),
-		PlayURL:    "https://cdn.example.com/videos/asset_test.mp4",
+		PlayURL:    "/media/videos/asset_test.mp4",
 		DurationMs: 60000,
 		Status:     domainvideo.VideoStatusPublished,
 	}

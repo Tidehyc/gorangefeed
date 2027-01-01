@@ -71,7 +71,7 @@ func saveTestDraft(t *testing.T, engine *gin.Engine, token, title, playURL strin
 		Title:       title,
 		Description: "Draft description for " + title,
 		PlayURL:     playURL,
-		CoverURL:    "https://example.com/cover.jpg",
+		CoverURL:    "/media/covers/cover.jpg",
 		DurationMs:  12000,
 	}, "192.168.10.50")
 	req.Header.Set("Authorization", "Bearer "+token)
@@ -599,7 +599,7 @@ func TestM7_CreatorLifecycle_EndToEnd(t *testing.T) {
 			Title:       taskTitle,
 			Description: "Mutual exclusion desc",
 			PlayURL:     "/media/videos/race.mp4",
-			CoverURL:    "https://example.com/cover.jpg",
+			CoverURL:    "/media/covers/cover.jpg",
 			DurationMs:  10000,
 			ScheduledAt: dueTime,
 			Status:      domaincreator.ScheduledStatusScheduled,

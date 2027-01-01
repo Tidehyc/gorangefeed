@@ -56,8 +56,14 @@ func (v *Video) Hide() {
 	v.Status = VideoStatusHidden
 }
 
-// Validate performs basic domain invariant checks on video fields.
+// Validate performs basic domain invariant checks on video fields using the default local media whitelist.
 func (v *Video) Validate() error {
+	return v.ValidateWithCDNPrefixes(nil)
+}
+
+// ValidateWithCDNPrefixes validates video fields and checks PlayURL/CoverURL against local media
+// prefixes plus optional HTTPS CDN allowlist prefixes.
+func (v *Video) ValidateWithCDNPrefixes(allowedCDNPrefixes []string) error {
 	if v.AuthorID <= 0 {
 		return ErrInvalidAuthorID
 	}
@@ -71,8 +77,11 @@ func (v *Video) Validate() error {
 	if len(v.Description) > MaxDescriptionLength {
 		return ErrDescriptionTooLong
 	}
-	if strings.TrimSpace(v.PlayURL) == "" {
-		return ErrEmptyPlayURL
+	if err := ValidatePlayURL(v.PlayURL, allowedCDNPrefixes...); err != nil {
+		return err
+	}
+	if err := ValidateCoverURL(v.CoverURL, allowedCDNPrefixes...); err != nil {
+		return err
 	}
 	if v.IdempotencyKey != nil && len(*v.IdempotencyKey) > MaxIdempotencyKeyLength {
 		return ErrIdempotencyKeyTooLong

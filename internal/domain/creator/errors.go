@@ -12,6 +12,8 @@ var (
 	ErrDraftDescTooLong      = errors.New("draft description exceeds maximum length")
 	ErrDraftPlayURLTooLong   = errors.New("draft play url exceeds maximum length")
 	ErrDraftCoverURLTooLong  = errors.New("draft cover url exceeds maximum length")
+	ErrInvalidDraftPlayURL   = errors.New("draft play url must start with /media/videos/ or an allowed https CDN prefix")
+	ErrInvalidDraftCoverURL  = errors.New("draft cover url must start with /media/covers/ or an allowed https CDN prefix")
 	ErrDraftAlreadyPublished = errors.New("draft is already published")
 	ErrDraftAlreadyScheduled = errors.New("draft is currently scheduled for publishing")
 	ErrInvalidCursor         = errors.New("invalid draft cursor")

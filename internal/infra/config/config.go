@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -23,6 +24,12 @@ type Config struct {
 	RabbitMQ   RabbitMQConfig   `yaml:"rabbitmq"`
 	JWT        JWTConfig        `yaml:"jwt"`
 	Moderation ModerationConfig `yaml:"moderation"`
+	Media      MediaConfig      `yaml:"media"`
+}
+
+// MediaConfig configures media URL validation policies.
+type MediaConfig struct {
+	AllowedCDNPrefixes []string `yaml:"allowed_cdn_prefixes"`
 }
 
 // ModerationConfig configures content moderation policies.
@@ -297,6 +304,18 @@ func applyEnvOverrides(cfg *Config) {
 	if val := os.Getenv("MODERATION_CREATOR_POLICY"); val != "" {
 		cfg.Moderation.CreatorPolicy = strings.ToLower(strings.TrimSpace(val))
 	}
+
+	// Media CDN whitelist overrides
+	if val := os.Getenv("MEDIA_ALLOWED_CDN_PREFIXES"); val != "" {
+		parts := strings.Split(val, ",")
+		prefixes := make([]string, 0, len(parts))
+		for _, p := range parts {
+			if trimmed := strings.TrimSpace(p); trimmed != "" {
+				prefixes = append(prefixes, trimmed)
+			}
+		}
+		cfg.Media.AllowedCDNPrefixes = prefixes
+	}
 }
 
 func getEnvAny(keys ...string) string {
@@ -428,6 +447,23 @@ func Validate(cfg *Config) error {
 		policy := strings.ToLower(strings.TrimSpace(cfg.Moderation.CreatorPolicy))
 		if policy != "pre_review" && policy != "post_review" {
 			return fmt.Errorf("invalid moderation.creator_policy: %q (expected pre_review or post_review)", cfg.Moderation.CreatorPolicy)
+		}
+	}
+
+	// Media CDN prefix validation
+	for _, prefix := range cfg.Media.AllowedCDNPrefixes {
+		trimmed := strings.TrimSpace(prefix)
+		if trimmed == "" || strings.ContainsAny(trimmed, "\\ \t\r\n") {
+			return fmt.Errorf("invalid media.allowed_cdn_prefixes entry %q", prefix)
+		}
+		u, err := url.Parse(trimmed)
+		if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || strings.Contains(u.Host, "*") || u.RawQuery != "" || u.Fragment != "" {
+			return fmt.Errorf("invalid media.allowed_cdn_prefixes entry %q (expected strict https:// origin/path prefix)", prefix)
+		}
+		ep := u.EscapedPath()
+		lowerEP := strings.ToLower(ep)
+		if strings.Contains(ep, "..") || strings.Contains(lowerEP, "%2e") || strings.Contains(lowerEP, "%5c") || strings.Contains(ep, "//") {
+			return fmt.Errorf("invalid media.allowed_cdn_prefixes entry %q (path traversal not allowed)", prefix)
 		}
 	}
 

@@ -57,8 +57,8 @@ func TestGormRepository_CreateWithStatsAndIdempotency(t *testing.T) {
 		AuthorID:       authorID,
 		Title:          "Test Video 1",
 		Description:    "Test Video Description",
-		CoverURL:       "http://example.com/media/covers/1.jpg",
-		PlayURL:        "http://example.com/media/videos/1.mp4",
+		CoverURL:       "/media/covers/1.jpg",
+		PlayURL:        "/media/videos/1.mp4",
 		DurationMs:     12000,
 		Status:         domainvideo.VideoStatusPublished,
 		IdempotencyKey: &idempotencyKey,
@@ -96,7 +96,7 @@ func TestGormRepository_CreateWithStatsAndIdempotency(t *testing.T) {
 	videoDuplicate := &domainvideo.Video{
 		AuthorID:       authorID,
 		Title:          "Duplicate Title",
-		PlayURL:        "http://example.com/media/videos/dup.mp4",
+		PlayURL:        "/media/videos/dup.mp4",
 		Status:         domainvideo.VideoStatusPublished,
 		IdempotencyKey: &idempotencyKey,
 	}
@@ -114,7 +114,7 @@ func TestGormRepository_FindByIDAndDetail(t *testing.T) {
 	video := &domainvideo.Video{
 		AuthorID:   authorID,
 		Title:      "Detail Query Video",
-		PlayURL:    "http://example.com/media/videos/detail.mp4",
+		PlayURL:    "/media/videos/detail.mp4",
 		Status:     domainvideo.VideoStatusPublished,
 		DurationMs: 60000,
 	}
@@ -165,7 +165,7 @@ func TestGormRepository_ListByAuthorCursor(t *testing.T) {
 		v := &domainvideo.Video{
 			AuthorID: authorID,
 			Title:    fmt.Sprintf("Series Video %d", i),
-			PlayURL:  fmt.Sprintf("http://example.com/media/videos/s%d.mp4", i),
+			PlayURL:  fmt.Sprintf("/media/videos/s%d.mp4", i),
 			Status:   domainvideo.VideoStatusPublished,
 		}
 		if err := repo.CreateWithStats(ctx, v, &domainvideo.VideoStats{LikeCount: int64(i * 5)}); err != nil {
@@ -225,7 +225,7 @@ func TestGormRepository_UpdateStatusAndTakeDown(t *testing.T) {
 	video := &domainvideo.Video{
 		AuthorID: authorID,
 		Title:    "Video to be Taken Down",
-		PlayURL:  "http://example.com/media/videos/down.mp4",
+		PlayURL:  "/media/videos/down.mp4",
 		Status:   domainvideo.VideoStatusPublished,
 	}
 	if err := repo.CreateWithStats(ctx, video, &domainvideo.VideoStats{}); err != nil {

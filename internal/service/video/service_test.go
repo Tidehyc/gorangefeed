@@ -130,7 +130,7 @@ func TestService_PublishSuccess(t *testing.T) {
 	accountRepo := &mockAccountRepo{}
 	svc := servicevideo.NewService(repo, accountRepo)
 
-	detail, err := svc.Publish(context.Background(), 1, "Awesome Video", "Desc", "http://example.com/play.mp4", "http://example.com/cover.jpg", 30000, "key123", nil)
+	detail, err := svc.Publish(context.Background(), 1, "Awesome Video", "Desc", "/media/videos/play.mp4", "/media/covers/cover.jpg", 30000, "key123", nil)
 	if err != nil {
 		t.Fatalf("expected no error, got %v", err)
 	}
@@ -147,7 +147,7 @@ func TestService_PublishValidationErrors(t *testing.T) {
 	ctx := context.Background()
 
 	// Missing title
-	_, err := svc.Publish(ctx, 1, "", "Desc", "http://example.com/play.mp4", "", 10, "", nil)
+	_, err := svc.Publish(ctx, 1, "", "Desc", "/media/videos/play.mp4", "", 10, "", nil)
 	if err == nil {
 		t.Fatal("expected error on empty title, got nil")
 	}
@@ -159,7 +159,7 @@ func TestService_PublishValidationErrors(t *testing.T) {
 	}
 
 	// Invalid author ID
-	_, err = svc.Publish(ctx, 0, "Title", "Desc", "http://example.com/play.mp4", "", 10, "", nil)
+	_, err = svc.Publish(ctx, 0, "Title", "Desc", "/media/videos/play.mp4", "", 10, "", nil)
 	if err == nil {
 		t.Fatal("expected error on invalid author ID, got nil")
 	}
@@ -170,7 +170,7 @@ func TestService_PublishIdempotentReplay(t *testing.T) {
 		ID:       888,
 		AuthorID: 1,
 		Title:    "Already Created Video",
-		PlayURL:  "http://example.com/play.mp4",
+		PlayURL:  "/media/videos/play.mp4",
 	}
 	existingStats := &domainvideo.VideoStats{
 		VideoID:   888,
@@ -191,7 +191,7 @@ func TestService_PublishIdempotentReplay(t *testing.T) {
 	}
 	svc := servicevideo.NewService(repo, &mockAccountRepo{})
 
-	detail, err := svc.Publish(context.Background(), 1, "New Title", "Desc", "http://example.com/play.mp4", "", 10, "idem_key_hit", nil)
+	detail, err := svc.Publish(context.Background(), 1, "New Title", "Desc", "/media/videos/play.mp4", "", 10, "idem_key_hit", nil)
 	if err != nil {
 		t.Fatalf("expected no error on idempotent replay, got %v", err)
 	}
@@ -211,7 +211,7 @@ func TestService_GetDetail(t *testing.T) {
 					ID:       42,
 					AuthorID: 1,
 					Title:    "Detail 42",
-					PlayURL:  "http://example.com/42.mp4",
+					PlayURL:  "/media/videos/42.mp4",
 				}, &domainvideo.VideoStats{VideoID: 42, ViewCount: 200}, nil
 			}
 			return nil, nil, domainvideo.ErrVideoNotFound

@@ -104,8 +104,8 @@ func TestM9_ModerationLifecycle_EndToEnd(t *testing.T) {
 			AuthorID:    authorID,
 			Title:       "独家线上赌博包赢秘籍",
 			Description: "暴利彩票与赌博下注技巧",
-			PlayURL:     "http://example.com/gambling.mp4",
-			CoverURL:    "http://example.com/cover1.jpg",
+			PlayURL:     "/media/videos/gambling.mp4",
+			CoverURL:    "/media/covers/cover1.jpg",
 			DurationMs:  15000,
 			Status:      domainvideo.VideoStatusPublished,
 		}
@@ -159,8 +159,8 @@ func TestM9_ModerationLifecycle_EndToEnd(t *testing.T) {
 			AuthorID:    authorID,
 			Title:       "可爱的橘猫在阳光下打呼噜",
 			Description: "周末猫咪治愈时刻，温暖下午茶",
-			PlayURL:     "http://example.com/cat.mp4",
-			CoverURL:    "http://example.com/cat_cover.jpg",
+			PlayURL:     "/media/videos/cat.mp4",
+			CoverURL:    "/media/covers/cat_cover.jpg",
 			DurationMs:  20000,
 			Status:      domainvideo.VideoStatusPublished,
 		}
@@ -198,8 +198,8 @@ func TestM9_ModerationLifecycle_EndToEnd(t *testing.T) {
 			AuthorID:    authorID,
 			Title:       "兼职刷单月入过万真相大揭秘",
 			Description: "深度反诈科普：揭露兼职刷单私聊骗局",
-			PlayURL:     "http://example.com/scam_expose.mp4",
-			CoverURL:    "http://example.com/scam_cover.jpg",
+			PlayURL:     "/media/videos/scam_expose.mp4",
+			CoverURL:    "/media/covers/scam_cover.jpg",
 			DurationMs:  30000,
 			Status:      domainvideo.VideoStatusPublished,
 		}

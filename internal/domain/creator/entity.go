@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	domainvideo "github.com/Tidehyc/gorangefeed/internal/domain/video"
 )
 
 // DraftStatus represents lifecycle states of a creator draft.
@@ -90,8 +92,13 @@ func (d *Draft) StatusName() string {
 	return d.Status.String()
 }
 
-// ValidateForSave checks basic field length limits for saving or updating drafts.
+// ValidateForSave checks basic field length and URL whitelist limits for saving or updating drafts.
 func (d *Draft) ValidateForSave() error {
+	return d.ValidateForSaveWithCDNPrefixes(nil)
+}
+
+// ValidateForSaveWithCDNPrefixes checks draft fields against local media prefixes plus optional HTTPS CDN prefixes.
+func (d *Draft) ValidateForSaveWithCDNPrefixes(allowedCDNPrefixes []string) error {
 	if d.AuthorID <= 0 {
 		return ErrInvalidAuthorID
 	}
@@ -104,15 +111,30 @@ func (d *Draft) ValidateForSave() error {
 	if len(d.PlayURL) > MaxDraftPlayURLLength {
 		return ErrDraftPlayURLTooLong
 	}
+	if strings.TrimSpace(d.PlayURL) != "" {
+		if err := domainvideo.ValidatePlayURL(d.PlayURL, allowedCDNPrefixes...); err != nil {
+			return ErrInvalidDraftPlayURL
+		}
+	}
 	if len(d.CoverURL) > MaxDraftCoverURLLength {
 		return ErrDraftCoverURLTooLong
+	}
+	if d.CoverURL != "" {
+		if err := domainvideo.ValidateCoverURL(d.CoverURL, allowedCDNPrefixes...); err != nil {
+			return ErrInvalidDraftCoverURL
+		}
 	}
 	return nil
 }
 
 // ValidateForPublish ensures all required fields are present when transitioning from draft to published video.
 func (d *Draft) ValidateForPublish() error {
-	if err := d.ValidateForSave(); err != nil {
+	return d.ValidateForPublishWithCDNPrefixes(nil)
+}
+
+// ValidateForPublishWithCDNPrefixes validates publishable draft fields against optional HTTPS CDN prefixes.
+func (d *Draft) ValidateForPublishWithCDNPrefixes(allowedCDNPrefixes []string) error {
+	if err := d.ValidateForSaveWithCDNPrefixes(allowedCDNPrefixes); err != nil {
 		return err
 	}
 	if strings.TrimSpace(d.Title) == "" {
@@ -236,8 +258,13 @@ func (t *ScheduledTask) StatusName() string {
 	return t.Status.String()
 }
 
-// Validate checks scheduled task integrity and scheduled time window constraints.
+// Validate checks scheduled task integrity, URL whitelist, and scheduled time window constraints.
 func (t *ScheduledTask) Validate(now time.Time) error {
+	return t.ValidateWithCDNPrefixes(now, nil)
+}
+
+// ValidateWithCDNPrefixes checks scheduled task fields against optional HTTPS CDN prefixes.
+func (t *ScheduledTask) ValidateWithCDNPrefixes(now time.Time, allowedCDNPrefixes []string) error {
 	if t.AuthorID <= 0 {
 		return ErrInvalidAuthorID
 	}
@@ -259,8 +286,16 @@ func (t *ScheduledTask) Validate(now time.Time) error {
 	if len(t.PlayURL) > MaxDraftPlayURLLength {
 		return ErrDraftPlayURLTooLong
 	}
+	if err := domainvideo.ValidatePlayURL(t.PlayURL, allowedCDNPrefixes...); err != nil {
+		return ErrInvalidDraftPlayURL
+	}
 	if len(t.CoverURL) > MaxDraftCoverURLLength {
 		return ErrDraftCoverURLTooLong
+	}
+	if t.CoverURL != "" {
+		if err := domainvideo.ValidateCoverURL(t.CoverURL, allowedCDNPrefixes...); err != nil {
+			return ErrInvalidDraftCoverURL
+		}
 	}
 
 	// Must be between now + 5 minutes and now + 30 days

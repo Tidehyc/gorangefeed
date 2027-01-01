@@ -59,8 +59,8 @@ func TestDraftRepository_CRUDAndPermissions(t *testing.T) {
 		AuthorID:    authorID,
 		Title:       "Initial Draft Title",
 		Description: "Initial Description",
-		PlayURL:     "http://example.com/draft.mp4",
-		CoverURL:    "http://example.com/draft.jpg",
+		PlayURL:     "/media/videos/draft.mp4",
+		CoverURL:    "/media/covers/draft.jpg",
 		DurationMs:  12000,
 		Status:      domaincreator.DraftStatusDraft,
 	}
@@ -130,7 +130,7 @@ func TestDraftRepository_ListCursorPagination(t *testing.T) {
 			AuthorID:    authorID,
 			Title:       fmt.Sprintf("Draft %d", i),
 			Description: "desc",
-			PlayURL:     "http://example.com/play.mp4",
+			PlayURL:     "/media/videos/play.mp4",
 			Status:      domaincreator.DraftStatusDraft,
 		}
 		if err := draftRepo.Create(ctx, d); err != nil {
@@ -187,7 +187,7 @@ func TestDraftRepository_PublishDraft(t *testing.T) {
 		AuthorID:    authorID,
 		Title:       "Publishable Draft",
 		Description: "Ready for launch",
-		PlayURL:     "http://example.com/play.mp4",
+		PlayURL:     "/media/videos/play.mp4",
 		Status:      domaincreator.DraftStatusDraft,
 	}
 	if err := draftRepo.Create(ctx, draft); err != nil {
@@ -239,7 +239,7 @@ func TestScheduledTaskRepository_LifecycleAndReversion(t *testing.T) {
 		AuthorID:    authorID,
 		Title:       "Linked Draft",
 		Description: "Scheduled",
-		PlayURL:     "http://example.com/play.mp4",
+		PlayURL:     "/media/videos/play.mp4",
 		Status:      domaincreator.DraftStatusScheduled,
 	}
 	if err := draftRepo.Create(ctx, draft); err != nil {
@@ -307,7 +307,7 @@ func TestScheduledTaskRepository_AcquireDueTask_CAS(t *testing.T) {
 		TaskID:      taskID,
 		AuthorID:    authorID,
 		Title:       "CAS Task",
-		PlayURL:     "http://example.com/play.mp4",
+		PlayURL:     "/media/videos/play.mp4",
 		ScheduledAt: time.Now().UTC().Add(-1 * time.Minute), // due in the past
 		Status:      domaincreator.ScheduledStatusScheduled,
 	}
@@ -366,7 +366,7 @@ func TestScheduledTaskRepository_AcquireDueTask_CAS(t *testing.T) {
 		TaskID:      failTaskID,
 		AuthorID:    authorID,
 		Title:       "Fail Task",
-		PlayURL:     "http://example.com/play.mp4",
+		PlayURL:     "/media/videos/play.mp4",
 		ScheduledAt: time.Now().UTC(),
 		Status:      domaincreator.ScheduledStatusExecuting,
 	}
