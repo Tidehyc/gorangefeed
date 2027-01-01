@@ -100,7 +100,7 @@ func (c *HotScoreConsumer) HandleEngagementEvent(ctx context.Context, eventID st
 // markConsumed records the event in consumed_events. A failure here is retryable: the redelivery
 // re-runs an idempotent apply and tries to mark again.
 func (c *HotScoreConsumer) markConsumed(ctx context.Context, eventID string) error {
-	if _, err := c.deduplicator.MarkConsumed(ctx, eventID); err != nil {
+	if _, err := c.deduplicator.MarkConsumed(ctx, rabbitmq.ConsumerGroupHotRank, eventID); err != nil {
 		return fmt.Errorf("failed to mark event %s as consumed: %w", eventID, err)
 	}
 	return nil

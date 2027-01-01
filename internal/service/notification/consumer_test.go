@@ -24,16 +24,17 @@ func newMockDeduplicator() *mockDeduplicator {
 	}
 }
 
-func (m *mockDeduplicator) MarkConsumed(ctx context.Context, eventID string) (bool, error) {
-	if m.consumed[eventID] {
+func (m *mockDeduplicator) MarkConsumed(ctx context.Context, consumerGroup string, eventID string) (bool, error) {
+	key := consumerGroup + "\x00" + eventID
+	if m.consumed[key] {
 		return false, nil
 	}
-	m.consumed[eventID] = true
+	m.consumed[key] = true
 	return true, nil
 }
 
-func (m *mockDeduplicator) IsConsumed(ctx context.Context, eventID string) (bool, error) {
-	return m.consumed[eventID], nil
+func (m *mockDeduplicator) IsConsumed(ctx context.Context, consumerGroup string, eventID string) (bool, error) {
+	return m.consumed[consumerGroup+"\x00"+eventID], nil
 }
 
 func (m *mockDeduplicator) PurgeConsumedBefore(ctx context.Context, cutoff time.Time) (int64, error) {
@@ -286,7 +287,7 @@ func TestConsumer_ProcessingFailure_DoesNotMarkConsumed(t *testing.T) {
 	if err := consumer.HandleEvent(ctx, eventID, infrarabbitmq.RoutingKeyInteractionLiked, payload); err == nil {
 		t.Fatalf("expected HandleEvent to report the persistence failure")
 	}
-	if consumed, _ := dedup.IsConsumed(ctx, eventID); consumed {
+	if consumed, _ := dedup.IsConsumed(ctx, infrarabbitmq.ConsumerGroupNotification, eventID); consumed {
 		t.Fatalf("event %s was marked consumed even though nothing was persisted", eventID)
 	}
 
@@ -298,7 +299,7 @@ func TestConsumer_ProcessingFailure_DoesNotMarkConsumed(t *testing.T) {
 	if len(repo.items) != 1 {
 		t.Fatalf("expected the redelivery to persist 1 notification, got %d", len(repo.items))
 	}
-	if consumed, _ := dedup.IsConsumed(ctx, eventID); !consumed {
+	if consumed, _ := dedup.IsConsumed(ctx, infrarabbitmq.ConsumerGroupNotification, eventID); !consumed {
 		t.Fatalf("expected the event to be marked consumed after a successful persist")
 	}
 }

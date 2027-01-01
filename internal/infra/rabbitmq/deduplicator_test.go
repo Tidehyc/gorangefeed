@@ -56,7 +56,7 @@ func TestDeduplicator_MarkConsumed(t *testing.T) {
 	}()
 
 	// 1. First consumption: should return isNew = true
-	isNew, err := dedup.MarkConsumed(ctx, eventID)
+	isNew, err := dedup.MarkConsumed(ctx, rabbitmq.ConsumerGroupNotification, eventID)
 	if err != nil {
 		t.Fatalf("first MarkConsumed failed: %v", err)
 	}
@@ -65,7 +65,7 @@ func TestDeduplicator_MarkConsumed(t *testing.T) {
 	}
 
 	// 2. IsConsumed should return true
-	consumed, err := dedup.IsConsumed(ctx, eventID)
+	consumed, err := dedup.IsConsumed(ctx, rabbitmq.ConsumerGroupNotification, eventID)
 	if err != nil {
 		t.Fatalf("IsConsumed failed: %v", err)
 	}
@@ -74,12 +74,40 @@ func TestDeduplicator_MarkConsumed(t *testing.T) {
 	}
 
 	// 3. Second consumption (duplicate replay): should return isNew = false without error
-	isNew, err = dedup.MarkConsumed(ctx, eventID)
+	isNew, err = dedup.MarkConsumed(ctx, rabbitmq.ConsumerGroupNotification, eventID)
 	if err != nil {
 		t.Fatalf("second MarkConsumed should succeed, got: %v", err)
 	}
 	if isNew {
 		t.Errorf("expected isNew=false on second consumption, got true")
+	}
+}
+
+func TestDeduplicator_ConsumerGroupIsolation(t *testing.T) {
+	db, dedup := setupDeduplicatorDB(t)
+	if db == nil {
+		return
+	}
+	ctx := context.Background()
+
+	eventID := uuid.New().String()
+	defer func() {
+		db.Exec("DELETE FROM consumed_events WHERE event_id = ?", eventID)
+	}()
+
+	isNew, err := dedup.MarkConsumed(ctx, rabbitmq.ConsumerGroupHotRank, eventID)
+	if err != nil || !isNew {
+		t.Fatalf("hot_rank first MarkConsumed: isNew=%v err=%v", isNew, err)
+	}
+
+	consumed, err := dedup.IsConsumed(ctx, rabbitmq.ConsumerGroupNotification, eventID)
+	if err != nil || consumed {
+		t.Fatalf("notifications should not see hot_rank marker: consumed=%v err=%v", consumed, err)
+	}
+
+	isNew, err = dedup.MarkConsumed(ctx, rabbitmq.ConsumerGroupNotification, eventID)
+	if err != nil || !isNew {
+		t.Fatalf("notifications first MarkConsumed should succeed: isNew=%v err=%v", isNew, err)
 	}
 }
 
@@ -96,10 +124,10 @@ func TestDeduplicator_PurgeConsumedBefore(t *testing.T) {
 		db.Exec("DELETE FROM consumed_events WHERE event_id IN (?, ?)", oldEventID, freshEventID)
 	}()
 
-	if _, err := dedup.MarkConsumed(ctx, oldEventID); err != nil {
+	if _, err := dedup.MarkConsumed(ctx, rabbitmq.ConsumerGroupFollowingFeed, oldEventID); err != nil {
 		t.Fatalf("MarkConsumed(old) failed: %v", err)
 	}
-	if _, err := dedup.MarkConsumed(ctx, freshEventID); err != nil {
+	if _, err := dedup.MarkConsumed(ctx, rabbitmq.ConsumerGroupFollowingFeed, freshEventID); err != nil {
 		t.Fatalf("MarkConsumed(fresh) failed: %v", err)
 	}
 
@@ -119,7 +147,7 @@ func TestDeduplicator_PurgeConsumedBefore(t *testing.T) {
 		t.Fatalf("expected at least the backdated marker to be purged, removed=%d", removed)
 	}
 
-	oldConsumed, err := dedup.IsConsumed(ctx, oldEventID)
+	oldConsumed, err := dedup.IsConsumed(ctx, rabbitmq.ConsumerGroupFollowingFeed, oldEventID)
 	if err != nil {
 		t.Fatalf("IsConsumed(old) failed: %v", err)
 	}
@@ -127,7 +155,7 @@ func TestDeduplicator_PurgeConsumedBefore(t *testing.T) {
 		t.Errorf("expected the old marker to be purged")
 	}
 
-	freshConsumed, err := dedup.IsConsumed(ctx, freshEventID)
+	freshConsumed, err := dedup.IsConsumed(ctx, rabbitmq.ConsumerGroupFollowingFeed, freshEventID)
 	if err != nil {
 		t.Fatalf("IsConsumed(fresh) failed: %v", err)
 	}

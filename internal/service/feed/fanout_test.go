@@ -149,23 +149,24 @@ type mockDeduplicatorForFanout struct {
 	consumedMap map[string]bool
 }
 
-func (m *mockDeduplicatorForFanout) MarkConsumed(ctx context.Context, eventID string) (bool, error) {
+func (m *mockDeduplicatorForFanout) MarkConsumed(ctx context.Context, consumerGroup string, eventID string) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.consumedMap == nil {
 		m.consumedMap = make(map[string]bool)
 	}
-	if m.consumedMap[eventID] {
+	key := consumerGroup + "\x00" + eventID
+	if m.consumedMap[key] {
 		return false, nil // already consumed
 	}
-	m.consumedMap[eventID] = true
+	m.consumedMap[key] = true
 	return true, nil
 }
 
-func (m *mockDeduplicatorForFanout) IsConsumed(ctx context.Context, eventID string) (bool, error) {
+func (m *mockDeduplicatorForFanout) IsConsumed(ctx context.Context, consumerGroup string, eventID string) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.consumedMap[eventID], nil
+	return m.consumedMap[consumerGroup+"\x00"+eventID], nil
 }
 
 func (m *mockDeduplicatorForFanout) PurgeConsumedBefore(ctx context.Context, cutoff time.Time) (int64, error) {
@@ -268,7 +269,7 @@ func TestFanoutService_DuplicateEvent_Skipped(t *testing.T) {
 	}
 	followingRepo := &mockFollowingRepoForFanout{}
 	dedup := &mockDeduplicatorForFanout{
-		consumedMap: map[string]bool{"dup-evt": true}, // already consumed
+		consumedMap: map[string]bool{rabbitmq.ConsumerGroupFollowingFeed + "\x00dup-evt": true}, // already consumed
 	}
 
 	fanoutSvc, err := NewFanoutService(relationRepo, followingRepo, dedup)
@@ -318,7 +319,7 @@ func TestFanoutService_FanoutFailure_DoesNotMarkConsumed(t *testing.T) {
 	if err := fanoutSvc.HandleVideoPublished(ctx, eventID, payload); err == nil {
 		t.Fatalf("expected HandleVideoPublished to report the fanout failure")
 	}
-	if consumed, _ := dedup.IsConsumed(ctx, eventID); consumed {
+	if consumed, _ := dedup.IsConsumed(ctx, rabbitmq.ConsumerGroupFollowingFeed, eventID); consumed {
 		t.Fatalf("event %s was marked consumed even though the fanout failed", eventID)
 	}
 
@@ -333,7 +334,7 @@ func TestFanoutService_FanoutFailure_DoesNotMarkConsumed(t *testing.T) {
 	if len(followingRepo.inboxPushes) != 1 {
 		t.Fatalf("expected the redelivery to fan out once, got %d calls", len(followingRepo.inboxPushes))
 	}
-	if consumed, _ := dedup.IsConsumed(ctx, eventID); !consumed {
+	if consumed, _ := dedup.IsConsumed(ctx, rabbitmq.ConsumerGroupFollowingFeed, eventID); !consumed {
 		t.Fatalf("expected the event to be marked consumed after a successful fanout")
 	}
 }

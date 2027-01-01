@@ -259,7 +259,7 @@ func TestHotScoreConsumer_ApplyFailure_DoesNotMarkConsumed(t *testing.T) {
 	if err := consumer.HandleEngagementEvent(ctx, eventID, rabbitmq.RoutingKeyInteractionLiked, payload); err == nil {
 		t.Fatalf("expected HandleEngagementEvent to report the apply failure")
 	}
-	if consumed, _ := mockDedup.IsConsumed(ctx, eventID); consumed {
+	if consumed, _ := mockDedup.IsConsumed(ctx, rabbitmq.ConsumerGroupHotRank, eventID); consumed {
 		t.Fatalf("event %s was marked consumed even though the score was never applied", eventID)
 	}
 
@@ -274,7 +274,7 @@ func TestHotScoreConsumer_ApplyFailure_DoesNotMarkConsumed(t *testing.T) {
 	if got := mockStore.scores[3003]; got != 3.0 {
 		t.Fatalf("expected the redelivery to score 3.0, got %f", got)
 	}
-	if consumed, _ := mockDedup.IsConsumed(ctx, eventID); !consumed {
+	if consumed, _ := mockDedup.IsConsumed(ctx, rabbitmq.ConsumerGroupHotRank, eventID); !consumed {
 		t.Fatalf("expected the event to be marked consumed after a successful apply")
 	}
 }

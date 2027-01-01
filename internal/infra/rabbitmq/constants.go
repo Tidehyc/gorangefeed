@@ -15,6 +15,14 @@ const (
 	QueueNotification = "queue.gorangefeed.notifications"
 )
 
+// Consumer group identifiers stored in consumed_events.consumer_group for per-group idempotency.
+const (
+	ConsumerGroupLegacy        = "legacy"
+	ConsumerGroupFollowingFeed = "following_feed"
+	ConsumerGroupHotRank       = "hot_rank"
+	ConsumerGroupNotification  = "notifications"
+)
+
 // Common Event Routing Keys
 const (
 	RoutingKeyVideoPublished           = "video.published"

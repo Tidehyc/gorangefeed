@@ -71,7 +71,7 @@ func (s *FanoutService) HandleVideoPublished(ctx context.Context, eventID string
 
 	// 1. Cheap skip for replays that already completed. This only avoids redundant ZAdd calls;
 	// correctness comes from the idempotent fanout plus the mark at the end.
-	consumed, err := s.deduplicator.IsConsumed(ctx, eventID)
+	consumed, err := s.deduplicator.IsConsumed(ctx, rabbitmq.ConsumerGroupFollowingFeed, eventID)
 	if err != nil {
 		return fmt.Errorf("deduplication check failed: %w", err)
 	}
@@ -135,7 +135,7 @@ func (s *FanoutService) HandleVideoPublished(ctx context.Context, eventID string
 // markConsumed records the event after the fanout landed. A failure here is retryable: the
 // redelivery repeats an idempotent fanout and tries to mark again.
 func (s *FanoutService) markConsumed(ctx context.Context, eventID string) error {
-	if _, err := s.deduplicator.MarkConsumed(ctx, eventID); err != nil {
+	if _, err := s.deduplicator.MarkConsumed(ctx, rabbitmq.ConsumerGroupFollowingFeed, eventID); err != nil {
 		return fmt.Errorf("failed to mark event %s as consumed: %w", eventID, err)
 	}
 	return nil

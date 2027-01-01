@@ -83,7 +83,7 @@ func (c *Consumer) HandleEvent(ctx context.Context, eventID string, routingKey s
 	}
 
 	// 1. Cheap skip for replays that already completed.
-	consumed, err := c.deduplicator.IsConsumed(ctx, eventID)
+	consumed, err := c.deduplicator.IsConsumed(ctx, rabbitmq.ConsumerGroupNotification, eventID)
 	if err != nil {
 		return fmt.Errorf("deduplication check failed: %w", err)
 	}
@@ -112,7 +112,7 @@ func (c *Consumer) HandleEvent(ctx context.Context, eventID string, routingKey s
 	}
 
 	// 3. Record consumption only now that the notifications are persisted
-	if _, err := c.deduplicator.MarkConsumed(ctx, eventID); err != nil {
+	if _, err := c.deduplicator.MarkConsumed(ctx, rabbitmq.ConsumerGroupNotification, eventID); err != nil {
 		return fmt.Errorf("failed to mark event %s as consumed: %w", eventID, err)
 	}
 	return nil
